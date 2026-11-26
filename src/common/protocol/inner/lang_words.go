@@ -7,34 +7,78 @@ import (
 
 // stopwords filter -> join
 
-type LangWords struct {
-	Words []string
-	Lang  string
+// LangWordGroup son las palabras de un abstract de un cliente e idioma que van a una misma replica del join
+type LangWordGroup struct {
+	Header Header
+	Lang   string
+	Words  []string
 }
 
-func EncodeLangWords(h Header, lw LangWords) []byte {
-	msg := appendHeader(make([]byte, 0, headerSize(h)), OpLangWords, h)
-	msg = appendStrings(msg, lw.Words)
-	return appendString(msg, lw.Lang)
+// EncodeLangWordGroups arma un solo mensaje con grupos de varios clientes e idiomas (todos van a la
+// misma replica del join). Cada grupo lleva su header, si hay varios del mismo cliente se repite.
+// Formato:
+//
+//	uint8 opcode
+//	uint32 cantidad de grupos
+//	por grupo: ClientID, GatewayID, Lang, uint32 cantidad + palabras
+func EncodeLangWordGroups(groups []LangWordGroup) []byte {
+	msg := append(make([]byte, 0, 5), byte(OpLangWordGroups))
+	msg = appendUint32(msg, uint32(len(groups)))
+	for _, g := range groups {
+		msg = appendString(msg, g.Header.ClientID)
+		msg = appendString(msg, g.Header.GatewayID)
+		msg = appendString(msg, g.Lang)
+		msg = appendStrings(msg, g.Words)
+	}
+	return msg
 }
 
-func DecodeLangWords(data []byte) (Header, LangWords, error) {
+// LangWordGroupSize es lo que ocupa un grupo encodeado, sirve para cortar los batches por tamano
+func LangWordGroupSize(g LangWordGroup) int {
+	size := 4*4 + len(g.Header.ClientID) + len(g.Header.GatewayID) + len(g.Lang)
+	for _, word := range g.Words {
+		size += 4 + len(word)
+	}
+	return size
+}
+
+// DecodeLangWordGroups devuelve los grupos de un mensaje armado con EncodeLangWordGroups
+func DecodeLangWordGroups(data []byte) ([]LangWordGroup, error) {
 	r := bytes.NewReader(data)
 
-	h, err := readHeader(r, OpLangWords)
+	op, err := r.ReadByte()
 	if err != nil {
-		return Header{}, LangWords{}, err
+		return nil, io.ErrUnexpectedEOF
 	}
-	words, err := readStrings(r)
-	if err != nil {
-		return Header{}, LangWords{}, err
+	if Opcode(op) != OpLangWordGroups {
+		return nil, ErrUnexpectedOpcode
 	}
-	lang, err := readString(r)
+	n, err := readUint32(r)
 	if err != nil {
-		return Header{}, LangWords{}, err
+		return nil, err
+	}
+	if int64(n)*16 > int64(r.Len()) { // cada grupo ocupa al menos 4 largos de 4 bytes
+		return nil, io.ErrUnexpectedEOF
+	}
+	groups := make([]LangWordGroup, 0, n)
+	for range n {
+		var g LangWordGroup
+		if g.Header.ClientID, err = readString(r); err != nil {
+			return nil, err
+		}
+		if g.Header.GatewayID, err = readString(r); err != nil {
+			return nil, err
+		}
+		if g.Lang, err = readString(r); err != nil {
+			return nil, err
+		}
+		if g.Words, err = readStrings(r); err != nil {
+			return nil, err
+		}
+		groups = append(groups, g)
 	}
 	if r.Len() != 0 {
-		return Header{}, LangWords{}, io.ErrShortBuffer
+		return nil, io.ErrShortBuffer
 	}
-	return h, LangWords{Words: words, Lang: lang}, nil
+	return groups, nil
 }

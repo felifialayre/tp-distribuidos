@@ -112,13 +112,16 @@ func (f *AboveAverageFilter) handleMessage(data []byte) error {
 	}
 
 	switch op {
-	case inner.OpQ5Article:
-		header, article, err := inner.DecodeQ5Article(data)
+	case inner.OpQ5Articles:
+		batch, err := inner.DecodeQ5Articles(data)
 		if err != nil {
 			return err
 		}
-		state := f.client(header.ClientID)
-		state.articles = append(state.articles, article)
+		// viene un batch de articulos, pueden ser de distintos clientes
+		for _, a := range batch {
+			state := f.client(a.Header.ClientID)
+			state.articles = append(state.articles, a.Article)
+		}
 		return nil
 	case inner.OpEndOfRecords:
 		header, err := inner.DecodeEndOfRecords(data)

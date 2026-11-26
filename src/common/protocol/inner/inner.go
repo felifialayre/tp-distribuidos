@@ -16,12 +16,12 @@ const (
 	OpEndOfResults
 	OpAbstract
 	OpBiography
-	OpLangWords
+	OpLangWordGroups
 	OpQ3Result
 	OpWords
 	OpWordCounts
 	OpQ4Result
-	OpQ5Article
+	OpQ5Articles
 	OpPartialAverage
 	OpAverage
 	OpQ5Result

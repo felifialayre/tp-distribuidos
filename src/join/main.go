@@ -37,6 +37,11 @@ func loadConfig() (join.Config, error) {
 		return join.Config{}, errors.New("OUTPUT_GATEWAY_EXCHANGE environment variable is required")
 	}
 
+	batchBytes, err := strconv.Atoi(os.Getenv("BATCH_BYTES"))
+	if err != nil {
+		return join.Config{}, errors.New("BATCH_BYTES environment variable is required and must be a number")
+	}
+
 	momHost := os.Getenv("MOM_HOST")
 	if momHost == "" {
 		return join.Config{}, errors.New("MOM_HOST environment variable is required")
@@ -53,6 +58,7 @@ func loadConfig() (join.Config, error) {
 		JoinID:                 joinID,
 		StopwordsAmount:        stopwordsAmount,
 		OutputGatewayExchange:  outputGatewayExchange,
+		BatchBytes:             batchBytes,
 		MomHost:                momHost,
 		MomPort:                momPort,
 	}, nil

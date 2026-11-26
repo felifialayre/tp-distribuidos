@@ -101,6 +101,7 @@ services:
       OUTPUT_ABOVE_AVERAGE_EXCHANGE: above_average
       ABOVE_AVERAGE_PREFIX: above_average
       ABOVE_AVERAGE_AMOUNT: "{{$.AboveAverage}}"
+      BATCH_BYTES: "524288"
       MOM_HOST: rabbitmq
       MOM_PORT: "5672"
     depends_on:
@@ -118,6 +119,7 @@ services:
       JOIN_ID: "{{$i}}"
       STOPWORDS_AMOUNT: "{{$.Stopwords}}"
       OUTPUT_GATEWAY_EXCHANGE: results
+      BATCH_BYTES: "524288"
       MOM_HOST: rabbitmq
       MOM_PORT: "5672"
     depends_on:

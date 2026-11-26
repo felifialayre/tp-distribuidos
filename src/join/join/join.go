@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"tp-distribuidos/common/batch"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/protocol/inner"
 )
@@ -20,6 +21,7 @@ type Config struct {
 
 	// resultado de Q3, directo al gateway
 	OutputGatewayExchange string
+	BatchBytes            int // tamano de los batches de palabras de Q3 que van al gateway
 
 	MomHost string
 	MomPort int
@@ -41,7 +43,11 @@ type Join struct {
 	mom                   middleware.MultiRabbitMiddleware
 	stopwordsAmount       int
 	outputGatewayExchange string
-	clients               map[string]*clientState
+	// la key es el header: dice cliente y gateway. Deberia ser solo del gateway a priori, pero creo que
+	// esto puede no cambiar mucho asi que lo dejo asi por ahora
+	gatewayBatcher *batch.Batcher[inner.Header, string]
+	batches        *batch.MultiBatcher // maneja cuando mandar y los acks
+	clients        map[string]*clientState
 }
 
 func NewJoin(config Config) (*Join, error) {
@@ -50,6 +56,9 @@ func NewJoin(config Config) (*Join, error) {
 	}
 	if config.OutputGatewayExchange == "" {
 		return nil, errors.New("join needs OUTPUT_GATEWAY_EXCHANGE")
+	}
+	if config.BatchBytes < 1 {
+		return nil, errors.New("join needs BATCH_BYTES")
 	}
 	j := &Join{
 		stopwordsAmount:       config.StopwordsAmount,
@@ -61,6 +70,8 @@ func NewJoin(config Config) (*Join, error) {
 		return nil, err
 	}
 	j.mom = mom
+	j.gatewayBatcher = batch.NewBatcher(config.BatchBytes, inner.Q3WordSize, j.publishQ3Result)
+	j.batches = batch.NewMultiBatcher(middleware.DefaultPrefetch, j.gatewayBatcher)
 	return j, nil
 }
 
@@ -99,7 +110,10 @@ func (j *Join) callback(msg middleware.Message, ack func(), nack func()) {
 		nack()
 		return
 	}
-	ack()
+
+	if err := j.batches.Done(ack); err != nil {
+		slog.Error("Flushing gateway batches", "err", err)
+	}
 }
 
 func (j *Join) handleMessage(data []byte) error {
@@ -109,12 +123,17 @@ func (j *Join) handleMessage(data []byte) error {
 	}
 
 	switch op {
-	case inner.OpLangWords:
-		header, langWords, err := inner.DecodeLangWords(data)
+	case inner.OpLangWordGroups:
+		groups, err := inner.DecodeLangWordGroups(data)
 		if err != nil {
 			return err
 		}
-		return j.handleLangWords(header, langWords)
+		for _, group := range groups {
+			if err := j.handleLangWords(group); err != nil {
+				return err
+			}
+		}
+		return nil
 	case inner.OpEndOfRecords:
 		header, err := inner.DecodeEndOfRecords(data)
 		if err != nil {
@@ -127,30 +146,31 @@ func (j *Join) handleMessage(data []byte) error {
 }
 
 // handleLangWords anota el idioma de cada palabra y manda las que ya aparecieron en ingles y en frances
-func (j *Join) handleLangWords(header inner.Header, langWords inner.LangWords) error {
-	if langWords.Lang != "en" && langWords.Lang != "fr" {
-		return nil // Q3 solo compara estos dos idiomas
+func (j *Join) handleLangWords(group inner.LangWordGroup) error {
+	header := group.Header
+	if group.Lang != "en" && group.Lang != "fr" {
+		return nil
 	}
 	state := j.client(header.ClientID)
 
-	var toSend []string
-	for _, word := range langWords.Words {
+	for _, word := range group.Words {
 		seen := state.words[word]
-		if langWords.Lang == "en" {
+		if group.Lang == "en" {
 			seen.en = true
 		} else {
 			seen.fr = true
 		}
 		if seen.en && seen.fr && !seen.sent {
 			seen.sent = true
-			toSend = append(toSend, word)
+			j.gatewayBatcher.Add(header, word)
 		}
 		state.words[word] = seen
 	}
-	if len(toSend) == 0 {
-		return nil
-	}
-	return j.send(header.GatewayID, inner.EncodeQ3Result(header, inner.Q3Result{Words: toSend}))
+	return nil
+}
+
+func (j *Join) publishQ3Result(header inner.Header, words []string) error {
+	return j.send(header.GatewayID, inner.EncodeQ3Result(header, inner.Q3Result{Words: words}))
 }
 
 func (j *Join) handleEndOfRecords(header inner.Header) error {
@@ -160,6 +180,10 @@ func (j *Join) handleEndOfRecords(header inner.Header) error {
 		return nil // faltan replicas de stopwords por terminar
 	}
 	delete(j.clients, header.ClientID)
+	// las palabras que quedaron en los batches tienen que llegar al gateway antes que el EOF
+	if err := j.batches.FlushAll(); err != nil {
+		return err
+	}
 	return j.send(header.GatewayID, inner.EncodeEndOfResults(header, inner.Q3))
 }
 

@@ -102,6 +102,12 @@ type Q3Result struct {
 	Words []string
 }
 
+// Q3WordSize es lo que ocupa una palabra encodeada dentro de Q3Result (uint32 largo + bytes),
+// sirve para cortar los batches por tamano
+func Q3WordSize(word string) int {
+	return 4 + len(word)
+}
+
 func EncodeQ3Result(h Header, res Q3Result) []byte {
 	msg := appendHeader(make([]byte, 0, headerSize(h)), OpQ3Result, h)
 	return appendStrings(msg, res.Words)

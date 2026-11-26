@@ -34,6 +34,11 @@ func loadConfig() (stopwords.Config, error) {
 
 	joinAmount, _ := strconv.Atoi(os.Getenv("JOIN_AMOUNT"))
 
+	batchBytes, err := strconv.Atoi(os.Getenv("BATCH_BYTES"))
+	if err != nil {
+		return stopwords.Config{}, errors.New("BATCH_BYTES environment variable is required and must be a number")
+	}
+
 	accumulatorAmount, err := strconv.Atoi(os.Getenv("ACCUMULATOR_AMOUNT"))
 	if err != nil {
 		return stopwords.Config{}, errors.New("ACCUMULATOR_AMOUNT environment variable is required and must be a number")
@@ -70,6 +75,8 @@ func loadConfig() (stopwords.Config, error) {
 		OutputAboveAverageExchange: os.Getenv("OUTPUT_ABOVE_AVERAGE_EXCHANGE"),
 		AboveAveragePrefix:         os.Getenv("ABOVE_AVERAGE_PREFIX"),
 		AboveAverageAmount:         aboveAverageAmount,
+
+		BatchBytes: batchBytes,
 
 		MomHost: momHost,
 		MomPort: momPort,

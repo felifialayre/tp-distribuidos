@@ -30,7 +30,7 @@ func CreateExchangeMiddleware(exchange string, keys []string, connectionSettings
 // prefetch de los nodos que no lo configuran: rabbit les manda varios mensajes por
 // adelantado asi no esperan el viaje ida y vuelta entre ack y el siguiente mensaje.
 // El orden se mantiene porque el middleware procesa los mensajes de a uno
-const defaultPrefetch = 50
+const DefaultPrefetch = 50
 
 func CreateMultiRabbitMiddleware(connectionSettings ConnSettings) (MultiRabbitMiddleware, error) {
 	rabbitChannel, err := connect(connectionSettings)
@@ -40,7 +40,7 @@ func CreateMultiRabbitMiddleware(connectionSettings ConnSettings) (MultiRabbitMi
 	}
 	prefetch := connectionSettings.Prefetch
 	if prefetch < 1 {
-		prefetch = defaultPrefetch
+		prefetch = DefaultPrefetch
 	}
 	return newMultiRabbitMiddleware(rabbitChannel.connection, rabbitChannel.channel, prefetch), nil
 }

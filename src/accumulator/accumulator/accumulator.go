@@ -148,11 +148,13 @@ func (a *Accumulator) handleMessage(data []byte) error {
 
 	switch op {
 	case inner.OpWords:
-		header, words, err := inner.DecodeWords(data)
+		batch, err := inner.DecodeWords(data)
 		if err != nil {
 			return err
 		}
-		a.handleWords(header, words)
+		for _, words := range batch {
+			a.handleWords(words)
+		}
 		return nil
 	case inner.OpEndOfRecords:
 		header, err := inner.DecodeEndOfRecords(data)
@@ -166,8 +168,8 @@ func (a *Accumulator) handleMessage(data []byte) error {
 }
 
 // las palabras de un abstract ya vienen sin repetidos, asi que cada una suma un abstract
-func (a *Accumulator) handleWords(header inner.Header, words inner.Words) {
-	state := a.client(header.ClientID)
+func (a *Accumulator) handleWords(words inner.Words) {
+	state := a.client(words.Header.ClientID)
 	for _, word := range words.Words {
 		state.counts[word]++
 	}

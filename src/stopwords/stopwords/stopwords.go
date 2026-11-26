@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"tp-distribuidos/common/batch"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/parquet_row"
 	"tp-distribuidos/common/protocol/inner"
@@ -39,6 +40,9 @@ type Config struct {
 	AboveAveragePrefix         string
 	AboveAverageAmount         int
 
+	// tamano de los batches que salen (join, accumulators y above average)
+	BatchBytes int
+
 	MomHost string
 	MomPort int
 }
@@ -48,6 +52,11 @@ type StopwordsFilter struct {
 	filterAmount       int
 	outputJoinExchange string
 	outputJoinKeys     []string
+	joinBatcher        *batch.Batcher[string, inner.LangWordGroup]
+	batches            *batch.MultiBatcher // maneja cuando mandar los batchers y los acks
+
+	accumulatorBatcher  *batch.Batcher[string, inner.Words]
+	aboveAverageBatcher *batch.Batcher[string, inner.ClientQ5Article]
 
 	outputAccumulatorExchange string
 	outputAccumulatorKeys     []string
@@ -80,6 +89,10 @@ func NewStopwordsFilter(config Config) (*StopwordsFilter, error) {
 		return nil, err
 	}
 	s.mom = mom
+	s.joinBatcher = batch.NewBatcher(config.BatchBytes, inner.LangWordGroupSize, s.publishLangWordGroups)
+	s.accumulatorBatcher = batch.NewBatcher(config.BatchBytes, inner.WordsSize, s.publishWords)
+	s.aboveAverageBatcher = batch.NewBatcher(config.BatchBytes, inner.ClientQ5ArticleSize, s.publishQ5Articles)
+	s.batches = batch.NewMultiBatcher(middleware.DefaultPrefetch, s.joinBatcher, s.accumulatorBatcher, s.aboveAverageBatcher)
 	return s, nil
 }
 
@@ -95,6 +108,9 @@ func validateConfig(config Config) error {
 	}
 	if config.OutputAboveAverageExchange == "" || config.AboveAveragePrefix == "" || config.AboveAverageAmount < 1 {
 		return errors.New("stopwords needs OUTPUT_ABOVE_AVERAGE_EXCHANGE, ABOVE_AVERAGE_PREFIX and ABOVE_AVERAGE_AMOUNT")
+	}
+	if config.BatchBytes < 1 {
+		return errors.New("stopwords needs BATCH_BYTES")
 	}
 	return nil
 }
@@ -150,7 +166,10 @@ func (s *StopwordsFilter) callback(msg middleware.Message, ack func(), nack func
 		nack()
 		return
 	}
-	ack()
+
+	if err := s.batches.Done(ack); err != nil {
+		slog.Error("Flushing join batches", "err", err)
+	}
 }
 
 func (s *StopwordsFilter) handleMessage(data []byte) error {
@@ -179,51 +198,57 @@ func (s *StopwordsFilter) handleMessage(data []byte) error {
 
 func (s *StopwordsFilter) handleAbstract(header inner.Header, abstract inner.Abstract) error {
 	result := words(abstract.Text)
-	if err := s.sendQ5(header, abstract, len(result)); err != nil {
-		return err
-	}
-
-	if err := s.sendQ4(header, abstract, result); err != nil {
-		return err
-	}
+	s.sendQ5(header, abstract, len(result))
+	s.sendQ4(header, abstract, result)
 	return s.sendToJoin(header, abstract, result)
 }
 
 // los articulos de 2021 en adelante van al above average filter, elegido por url;
 // los anteriores los suma el accumulator para el promedio
-func (s *StopwordsFilter) sendQ5(header inner.Header, abstract inner.Abstract, count int) error {
+func (s *StopwordsFilter) sendQ5(header inner.Header, abstract inner.Abstract, count int) {
 	modified, err := parquet_row.ParseDate(abstract.DateModified)
 	if err != nil || modified.Before(cutoff) {
-		return nil // la fecha invalida ya la avisa q1
+		return // la fecha invalida ya la avisa q1
 	}
 	key := route(abstract.URL, s.outputAboveAverageKeys)
-	body := inner.EncodeQ5Article(header, inner.Q5Article{URL: abstract.URL, Count: uint32(count)})
-	return s.mom.Publish(s.outputAboveAverageExchange, []string{key}, middleware.Message{Body: string(body)})
+	s.aboveAverageBatcher.Add(key, inner.ClientQ5Article{Header: header, Article: inner.Q5Article{URL: abstract.URL, Count: uint32(count)}})
+}
+
+func (s *StopwordsFilter) publishQ5Articles(routingKey string, articles []inner.ClientQ5Article) error {
+	body := inner.EncodeQ5Articles(articles)
+	return s.mom.Publish(s.outputAboveAverageExchange, []string{routingKey}, middleware.Message{Body: string(body)})
 }
 
 // todas las palabras de un abstract van al mismo accumulator, elegido por url.
 // Se manda aunque no tenga palabras (luego del filtro de stopwords): si es anterior a 2021 igual cuenta para el promedio de Q5
-func (s *StopwordsFilter) sendQ4(header inner.Header, abstract inner.Abstract, result []string) error {
+func (s *StopwordsFilter) sendQ4(header inner.Header, abstract inner.Abstract, result []string) {
 	key := route(abstract.URL, s.outputAccumulatorKeys)
-	body := inner.EncodeWords(header, inner.Words{Words: result, DateModified: abstract.DateModified})
-	return s.mom.Publish(s.outputAccumulatorExchange, []string{key}, middleware.Message{Body: string(body)})
+	s.accumulatorBatcher.Add(key, inner.Words{Header: header, Words: result, DateModified: abstract.DateModified})
 }
 
-// la misma palabra de un cliente va siempre a la misma replica del join,
-// asi que las palabras se agrupan por replica y se manda un mensaje a cada una
+func (s *StopwordsFilter) publishWords(routingKey string, batch []inner.Words) error {
+	body := inner.EncodeWords(batch)
+	return s.mom.Publish(s.outputAccumulatorExchange, []string{routingKey}, middleware.Message{Body: string(body)})
+}
+
+// la misma palabra de un cliente va siempre a la misma replica del join.
+// Las palabras se juntan en un batch por replica, que sale al llenarse o con el EOF
 func (s *StopwordsFilter) sendToJoin(header inner.Header, abstract inner.Abstract, result []string) error {
-	byKey := make(map[string][]string)
+	// se separan las palabras del abstract por join y va un grupo a cada uno
+	byJoin := make(map[string][]string)
 	for _, word := range result {
-		key := route(header.ClientID+"|"+word, s.outputJoinKeys)
-		byKey[key] = append(byKey[key], word)
+		routingKey := route(header.ClientID+"|"+word, s.outputJoinKeys)
+		byJoin[routingKey] = append(byJoin[routingKey], word)
 	}
-	for key, group := range byKey {
-		body := inner.EncodeLangWords(header, inner.LangWords{Words: group, Lang: abstract.Lang})
-		if err := s.mom.Publish(s.outputJoinExchange, []string{key}, middleware.Message{Body: string(body)}); err != nil {
-			return err
-		}
+	for routingKey, words := range byJoin {
+		s.joinBatcher.Add(routingKey, inner.LangWordGroup{Header: header, Lang: abstract.Lang, Words: words})
 	}
 	return nil
+}
+
+func (s *StopwordsFilter) publishLangWordGroups(routingKey string, groups []inner.LangWordGroup) error {
+	body := inner.EncodeLangWordGroups(groups)
+	return s.mom.Publish(s.outputJoinExchange, []string{routingKey}, middleware.Message{Body: string(body)})
 }
 
 func (s *StopwordsFilter) handleEndOfRecords(header inner.Header) error {
@@ -233,6 +258,12 @@ func (s *StopwordsFilter) handleEndOfRecords(header inner.Header) error {
 	}
 	delete(s.endsReceived, header.ClientID)
 	slog.Info("End of abstracts", "client", header.ClientID)
+
+	// lo que quedo en los batches tiene que llegar antes que el EOF
+	// se vacian todos los buffers: salen tambien palabras de otros clientes, que solo llegan antes
+	if err := s.batches.FlushAll(); err != nil {
+		return err
+	}
 
 	// le aviso a todas las replicas del join, de los accumulators y de los above average filters
 	eof := middleware.Message{Body: string(inner.EncodeEndOfRecords(header))}

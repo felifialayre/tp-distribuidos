@@ -65,7 +65,7 @@ services:
       FILTER_ID: "0"
       OUTPUT_STOPWORDS_EXCHANGE: stopwords
       STOPWORDS_PREFIX: stopwords
-      STOPWORDS_AMOUNT: "2"
+      STOPWORDS_AMOUNT: "3"
       OUTPUT_IDOWNLOADER_EXCHANGE: image_downloader
       IDOWNLOADER_PREFIX: image_downloader
       IDOWNLOADER_AMOUNT: "1"
@@ -86,7 +86,7 @@ services:
       FILTER_ID: "1"
       OUTPUT_STOPWORDS_EXCHANGE: stopwords
       STOPWORDS_PREFIX: stopwords
-      STOPWORDS_AMOUNT: "2"
+      STOPWORDS_AMOUNT: "3"
       OUTPUT_IDOWNLOADER_EXCHANGE: image_downloader
       IDOWNLOADER_PREFIX: image_downloader
       IDOWNLOADER_AMOUNT: "1"
@@ -136,6 +136,7 @@ services:
       OUTPUT_ABOVE_AVERAGE_EXCHANGE: above_average
       ABOVE_AVERAGE_PREFIX: above_average
       ABOVE_AVERAGE_AMOUNT: "2"
+      BATCH_BYTES: "524288"
       MOM_HOST: rabbitmq
       MOM_PORT: "5672"
     depends_on:
@@ -160,6 +161,32 @@ services:
       OUTPUT_ABOVE_AVERAGE_EXCHANGE: above_average
       ABOVE_AVERAGE_PREFIX: above_average
       ABOVE_AVERAGE_AMOUNT: "2"
+      BATCH_BYTES: "524288"
+      MOM_HOST: rabbitmq
+      MOM_PORT: "5672"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  stopwords_2:
+    build:
+      context: ./src
+      dockerfile: stopwords/Dockerfile
+    environment:
+      INPUT_FILTER_EXCHANGE: stopwords
+      STOPWORDS_PREFIX: stopwords
+      STOPWORDS_ID: "2"
+      FILTER_AMOUNT: "2"
+      OUTPUT_JOIN_EXCHANGE: join
+      JOIN_PREFIX: join
+      JOIN_AMOUNT: "2"
+      OUTPUT_ACCUMULATOR_EXCHANGE: accumulator
+      ACCUMULATOR_PREFIX: accumulator
+      ACCUMULATOR_AMOUNT: "2"
+      OUTPUT_ABOVE_AVERAGE_EXCHANGE: above_average
+      ABOVE_AVERAGE_PREFIX: above_average
+      ABOVE_AVERAGE_AMOUNT: "2"
+      BATCH_BYTES: "524288"
       MOM_HOST: rabbitmq
       MOM_PORT: "5672"
     depends_on:
@@ -174,8 +201,9 @@ services:
       INPUT_STOPWORDS_EXCHANGE: join
       JOIN_PREFIX: join
       JOIN_ID: "0"
-      STOPWORDS_AMOUNT: "2"
+      STOPWORDS_AMOUNT: "3"
       OUTPUT_GATEWAY_EXCHANGE: results
+      BATCH_BYTES: "524288"
       MOM_HOST: rabbitmq
       MOM_PORT: "5672"
     depends_on:
@@ -190,8 +218,9 @@ services:
       INPUT_STOPWORDS_EXCHANGE: join
       JOIN_PREFIX: join
       JOIN_ID: "1"
-      STOPWORDS_AMOUNT: "2"
+      STOPWORDS_AMOUNT: "3"
       OUTPUT_GATEWAY_EXCHANGE: results
+      BATCH_BYTES: "524288"
       MOM_HOST: rabbitmq
       MOM_PORT: "5672"
     depends_on:
@@ -206,7 +235,7 @@ services:
       INPUT_STOPWORDS_EXCHANGE: accumulator
       ACCUMULATOR_PREFIX: accumulator
       ACCUMULATOR_ID: "0"
-      STOPWORDS_AMOUNT: "2"
+      STOPWORDS_AMOUNT: "3"
       OUTPUT_REDUCER_EXCHANGE: reducer
       REDUCER_PREFIX: reducer
       REDUCER_AMOUNT: "2"
@@ -227,7 +256,7 @@ services:
       INPUT_STOPWORDS_EXCHANGE: accumulator
       ACCUMULATOR_PREFIX: accumulator
       ACCUMULATOR_ID: "1"
-      STOPWORDS_AMOUNT: "2"
+      STOPWORDS_AMOUNT: "3"
       OUTPUT_REDUCER_EXCHANGE: reducer
       REDUCER_PREFIX: reducer
       REDUCER_AMOUNT: "2"
@@ -337,7 +366,7 @@ services:
       INPUT_AVERAGE_EXCHANGE: average_result
       ABOVE_AVERAGE_PREFIX: above_average
       ABOVE_AVERAGE_ID: "0"
-      STOPWORDS_AMOUNT: "2"
+      STOPWORDS_AMOUNT: "3"
       OUTPUT_GATEWAY_EXCHANGE: results
       MOM_HOST: rabbitmq
       MOM_PORT: "5672"
@@ -354,7 +383,7 @@ services:
       INPUT_AVERAGE_EXCHANGE: average_result
       ABOVE_AVERAGE_PREFIX: above_average
       ABOVE_AVERAGE_ID: "1"
-      STOPWORDS_AMOUNT: "2"
+      STOPWORDS_AMOUNT: "3"
       OUTPUT_GATEWAY_EXCHANGE: results
       MOM_HOST: rabbitmq
       MOM_PORT: "5672"
@@ -404,6 +433,23 @@ services:
       GATEWAY_ADDRESSES: gateway_0:8080,gateway_1:8080
       INPUT_DIR: /input/client_2
       OUTPUT_DIR: /output/client_2
+      BATCH_SIZE: "100"
+    volumes:
+      - ./input:/input:ro
+      - ./output:/output
+    depends_on:
+      - gateway_0
+      - gateway_1
+    restart: "no"
+
+  client_3:
+    build:
+      context: ./src
+      dockerfile: client/Dockerfile
+    environment:
+      GATEWAY_ADDRESSES: gateway_0:8080,gateway_1:8080
+      INPUT_DIR: /input/client_3
+      OUTPUT_DIR: /output/client_3
       BATCH_SIZE: "100"
     volumes:
       - ./input:/input:ro

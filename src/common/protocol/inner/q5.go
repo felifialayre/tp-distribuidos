@@ -12,27 +12,71 @@ type Q5Article struct {
 	Count uint32
 }
 
-func EncodeQ5Article(h Header, a Q5Article) []byte {
-	msg := appendHeader(make([]byte, 0, headerSize(h)+4+len(a.URL)+4), OpQ5Article, h)
-	msg = appendString(msg, a.URL)
-	return appendUint32(msg, a.Count)
+// ClientQ5Article es un Q5Article con su header, para mandar en batch articulos de varios clientes
+// stopwords -> above average filter
+type ClientQ5Article struct {
+	Header  Header
+	Article Q5Article
 }
 
-func DecodeQ5Article(data []byte) (Header, Q5Article, error) {
+// EncodeQ5Articles arma un solo mensaje con articulos de varios clientes (todos van al mismo above average).
+// Formato:
+//
+//	uint8 opcode
+//	uint32 cantidad de articulos
+//	por articulo: ClientID, GatewayID, URL, uint32 Count
+func EncodeQ5Articles(batch []ClientQ5Article) []byte {
+	msg := append(make([]byte, 0, 5), byte(OpQ5Articles))
+	msg = appendUint32(msg, uint32(len(batch)))
+	for _, a := range batch {
+		msg = appendString(msg, a.Header.ClientID)
+		msg = appendString(msg, a.Header.GatewayID)
+		msg = appendString(msg, a.Article.URL)
+		msg = appendUint32(msg, a.Article.Count)
+	}
+	return msg
+}
+
+// ClientQ5ArticleSize es lo que ocupa un articulo encodeado, sirve para cortar los batches por tamano
+func ClientQ5ArticleSize(a ClientQ5Article) int {
+	return 4*4 + len(a.Header.ClientID) + len(a.Header.GatewayID) + len(a.Article.URL)
+}
+
+func DecodeQ5Articles(data []byte) ([]ClientQ5Article, error) {
 	r := bytes.NewReader(data)
 
-	h, err := readHeader(r, OpQ5Article)
+	op, err := r.ReadByte()
 	if err != nil {
-		return Header{}, Q5Article{}, err
+		return nil, io.ErrUnexpectedEOF
 	}
-	a, err := readQ5Article(r)
+	if Opcode(op) != OpQ5Articles {
+		return nil, ErrUnexpectedOpcode
+	}
+	n, err := readUint32(r)
 	if err != nil {
-		return Header{}, Q5Article{}, err
+		return nil, err
+	}
+	if int64(n)*16 > int64(r.Len()) { // cada articulo ocupa al menos 16 bytes
+		return nil, io.ErrUnexpectedEOF
+	}
+	batch := make([]ClientQ5Article, 0, n)
+	for range n {
+		var a ClientQ5Article
+		if a.Header.ClientID, err = readString(r); err != nil {
+			return nil, err
+		}
+		if a.Header.GatewayID, err = readString(r); err != nil {
+			return nil, err
+		}
+		if a.Article, err = readQ5Article(r); err != nil {
+			return nil, err
+		}
+		batch = append(batch, a)
 	}
 	if r.Len() != 0 {
-		return Header{}, Q5Article{}, io.ErrShortBuffer
+		return nil, io.ErrShortBuffer
 	}
-	return h, a, nil
+	return batch, nil
 }
 
 func EncodeQ5Result(h Header, articles []Q5Article) []byte {

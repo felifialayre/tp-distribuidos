@@ -1,9 +1,9 @@
 # cantidad de replicas de cada nodo, el compose se genera con: make compose
-clients: 3
+clients: 4
 gateway: 2
 filter: 2
 image_downloader: 1
-stopwords: 2
+stopwords: 3
 join: 2
 accumulator: 2
 reducer: 2

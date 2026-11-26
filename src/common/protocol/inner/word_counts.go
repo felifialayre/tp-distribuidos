@@ -11,37 +11,79 @@ type WordCount struct {
 }
 
 // stopwords -> accumulator
-// las palabras de un abstract y su fecha (el accumulator la usa para el promedio de Q5)
+// las palabras de un abstract y su fecha (el accumulator la usa para el promedio de Q5).
+// Van en batch, cada una con su header porque en un mensaje hay de varios clientes
 type Words struct {
+	Header       Header
 	Words        []string
 	DateModified string
 }
 
-func EncodeWords(h Header, w Words) []byte {
-	msg := appendHeader(make([]byte, 0, headerSize(h)), OpWords, h)
-	msg = appendStrings(msg, w.Words)
-	return appendString(msg, w.DateModified)
+// EncodeWords arma un solo mensaje con las palabras de varios abstracts (todos van al mismo accumulator).
+// Formato:
+//
+//	uint8 opcode
+//	uint32 cantidad de abstracts
+//	por abstract: ClientID, GatewayID, uint32 cantidad + palabras, DateModified
+func EncodeWords(batch []Words) []byte {
+	msg := append(make([]byte, 0, 5), byte(OpWords))
+	msg = appendUint32(msg, uint32(len(batch)))
+	for _, w := range batch {
+		msg = appendString(msg, w.Header.ClientID)
+		msg = appendString(msg, w.Header.GatewayID)
+		msg = appendStrings(msg, w.Words)
+		msg = appendString(msg, w.DateModified)
+	}
+	return msg
 }
 
-func DecodeWords(data []byte) (Header, Words, error) {
+// WordsSize es lo que ocupa un abstract encodeado, sirve para cortar los batches por tamano
+func WordsSize(w Words) int {
+	size := 4*4 + len(w.Header.ClientID) + len(w.Header.GatewayID) + len(w.DateModified)
+	for _, word := range w.Words {
+		size += 4 + len(word)
+	}
+	return size
+}
+
+func DecodeWords(data []byte) ([]Words, error) {
 	r := bytes.NewReader(data)
 
-	h, err := readHeader(r, OpWords)
+	op, err := r.ReadByte()
 	if err != nil {
-		return Header{}, Words{}, err
+		return nil, io.ErrUnexpectedEOF
 	}
-	words, err := readStrings(r)
-	if err != nil {
-		return Header{}, Words{}, err
+	if Opcode(op) != OpWords {
+		return nil, ErrUnexpectedOpcode
 	}
-	date, err := readString(r)
+	n, err := readUint32(r)
 	if err != nil {
-		return Header{}, Words{}, err
+		return nil, err
+	}
+	if int64(n)*16 > int64(r.Len()) { // cada abstract ocupa al menos 4 largos de 4 bytes
+		return nil, io.ErrUnexpectedEOF
+	}
+	batch := make([]Words, 0, n)
+	for range n {
+		var w Words
+		if w.Header.ClientID, err = readString(r); err != nil {
+			return nil, err
+		}
+		if w.Header.GatewayID, err = readString(r); err != nil {
+			return nil, err
+		}
+		if w.Words, err = readStrings(r); err != nil {
+			return nil, err
+		}
+		if w.DateModified, err = readString(r); err != nil {
+			return nil, err
+		}
+		batch = append(batch, w)
 	}
 	if r.Len() != 0 {
-		return Header{}, Words{}, io.ErrShortBuffer
+		return nil, io.ErrShortBuffer
 	}
-	return h, Words{Words: words, DateModified: date}, nil
+	return batch, nil
 }
 
 func EncodeWordCounts(h Header, counts []WordCount) []byte {
