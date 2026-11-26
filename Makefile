@@ -34,8 +34,21 @@ test:
 	docker compose down
 	docker compose up --build --remove-orphans --detach
 	@start=$$(date +%s); \
-	docker compose wait $$(docker compose config --services | grep '^client_'); \
+	for c in $$(docker compose config --services | grep '^client_'); do \
+		( docker compose wait $$c > /dev/null; t=$$(( $$(date +%s) - start )); \
+		  echo "$$c termino en $$((t / 60))m $$((t % 60))s" ) & \
+	done; \
+	wait; \
 	elapsed=$$(( $$(date +%s) - start )); \
-	echo "Tiempo hasta que terminaron los clientes: $$((elapsed / 60))m $$((elapsed % 60))s"
+	echo "Tiempo total: $$((elapsed / 60))m $$((elapsed % 60))s"; \
+	for d in output/client_*; do \
+		last=0; \
+		for q in q1 q3 q4 q5; do \
+			m=$$(stat -f %m $$d/$$q.csv 2>/dev/null || stat -c %Y $$d/$$q.csv); \
+			[ $$m -gt $$last ] && last=$$m; \
+		done; \
+		t=$$(( last - start )); \
+		echo "$$(basename $$d) sin q2 termino en $$((t / 60))m $$((t % 60))s"; \
+	done
 	$(PYTHON) scripts/compare.py
 .PHONY: test

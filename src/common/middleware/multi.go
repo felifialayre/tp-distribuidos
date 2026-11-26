@@ -29,6 +29,9 @@ type multiMiddleware struct {
 
 type Callback func(msg Message, ack func(), nack func())
 
+// colas y exchanges durables y mensajes persistentes: si se reinicia rabbit no se pierde nada
+const durable = true
+
 type ExchangeKind int
 
 const (
@@ -72,7 +75,7 @@ func (middleware *multiMiddleware) AddInputQueue(queueName string, callback Call
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrMessageMiddlewareChannel, err)
 	}
-	if _, err := channel.QueueDeclare(queueName, false, false, false, false, nil); err != nil {
+	if _, err := channel.QueueDeclare(queueName, durable, false, false, false, nil); err != nil {
 		return errors.Join(middleware.toMiddlewareError(err), channel.Close())
 	}
 	if err := channel.Qos(middleware.prefetch, 0, false); err != nil {
@@ -102,14 +105,13 @@ func (middleware *multiMiddleware) AddInputExchange(exchangeName string, kind Ex
 		return fmt.Errorf("%w: %v", ErrMessageMiddlewareChannel, err)
 	}
 
-	err = channel.ExchangeDeclare(exchangeName, kind.amqpKind(), false, false, false, false, nil)
+	err = channel.ExchangeDeclare(exchangeName, kind.amqpKind(), durable, false, false, false, nil)
 	if err != nil {
 		return errors.Join(middleware.toMiddlewareError(err), channel.Close())
 	}
-
 	// cola exclusiva con nombre exchange.keys para identificarla en la UI de rabbit
 	queueName := exchangeName + "." + strings.Join(keys, ",")
-	queue, err := channel.QueueDeclare(queueName, false, false, true, false, nil)
+	queue, err := channel.QueueDeclare(queueName, durable, false, false, false, nil)
 	if err != nil {
 		return errors.Join(middleware.toMiddlewareError(err), channel.Close())
 	}
@@ -135,7 +137,7 @@ func (middleware *multiMiddleware) AddOutputQueue(name string) error {
 	if middleware.consuming {
 		return ErrMessageMiddlewareConsuming
 	}
-	_, err := middleware.sendChannel.QueueDeclare(name, false, false, false, false, nil)
+	_, err := middleware.sendChannel.QueueDeclare(name, durable, false, false, false, nil)
 	return middleware.toMiddlewareError(err)
 }
 
@@ -143,7 +145,7 @@ func (middleware *multiMiddleware) AddOutputExchange(name string, kind ExchangeK
 	if middleware.consuming {
 		return ErrMessageMiddlewareConsuming
 	}
-	err := middleware.sendChannel.ExchangeDeclare(name, kind.amqpKind(), false, false, false, false, nil)
+	err := middleware.sendChannel.ExchangeDeclare(name, kind.amqpKind(), durable, false, false, false, nil)
 	return middleware.toMiddlewareError(err)
 }
 
@@ -154,7 +156,7 @@ func (middleware *multiMiddleware) SendToQueue(name string, msg Message) error {
 	middleware.sendMutex.Lock()
 	defer middleware.sendMutex.Unlock()
 	err := middleware.sendChannel.Publish("", name, false, false, amqp.Publishing{
-		DeliveryMode: amqp.Transient,
+		DeliveryMode: amqp.Persistent,
 		ContentType:  "text/plain",
 		Body:         []byte(msg.Body),
 	})
@@ -170,7 +172,7 @@ func (middleware *multiMiddleware) Publish(exchange string, keys []string, msg M
 	var errs error
 	for _, key := range keys {
 		err := middleware.sendChannel.Publish(exchange, key, false, false, amqp.Publishing{
-			DeliveryMode: amqp.Transient,
+			DeliveryMode: amqp.Persistent,
 			ContentType:  "text/plain",
 			Body:         []byte(msg.Body),
 		})
