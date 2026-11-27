@@ -8,6 +8,7 @@ import (
 
 	"tp-distribuidos/accumulator/accumulator"
 	"tp-distribuidos/common/envconfig"
+	"tp-distribuidos/common/healthcheck"
 )
 
 func loadConfig() (accumulator.Config, error) {
@@ -30,6 +31,8 @@ func loadConfig() (accumulator.Config, error) {
 }
 
 func run() int {
+	healthcheck.Start()
+
 	config, err := loadConfig()
 	if err != nil {
 		slog.Error("While loading config", "err", err)

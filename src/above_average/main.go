@@ -8,6 +8,7 @@ import (
 
 	"tp-distribuidos/above_average/above_average"
 	"tp-distribuidos/common/envconfig"
+	"tp-distribuidos/common/healthcheck"
 )
 
 func loadConfig() (above_average.Config, error) {
@@ -26,6 +27,8 @@ func loadConfig() (above_average.Config, error) {
 }
 
 func run() int {
+	healthcheck.Start()
+
 	config, err := loadConfig()
 	if err != nil {
 		slog.Error("While loading config", "err", err)

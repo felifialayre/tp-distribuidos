@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"syscall"
 
+	"tp-distribuidos/common/healthcheck"
 	"tp-distribuidos/join/join"
 )
 
@@ -65,6 +66,8 @@ func loadConfig() (join.Config, error) {
 }
 
 func run() int {
+	healthcheck.Start()
+
 	config, err := loadConfig()
 	if err != nil {
 		slog.Error("While loading config", "err", err)

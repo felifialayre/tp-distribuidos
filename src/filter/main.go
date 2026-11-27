@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"syscall"
 
+	"tp-distribuidos/common/healthcheck"
 	"tp-distribuidos/filter/filter"
 )
 
@@ -63,6 +64,8 @@ func loadConfig() (filter.FilterConfig, error) {
 }
 
 func run() int {
+	healthcheck.Start()
+
 	config, err := loadConfig()
 	if err != nil {
 		slog.Error("While loading config", "err", err)

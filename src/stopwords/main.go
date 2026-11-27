@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"syscall"
 
+	"tp-distribuidos/common/healthcheck"
 	"tp-distribuidos/stopwords/stopwords"
 )
 
@@ -84,6 +85,8 @@ func loadConfig() (stopwords.Config, error) {
 }
 
 func run() int {
+	healthcheck.Start()
+
 	config, err := loadConfig()
 	if err != nil {
 		slog.Error("While loading config", "err", err)

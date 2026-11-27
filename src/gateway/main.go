@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"syscall"
 
+	"tp-distribuidos/common/healthcheck"
 	"tp-distribuidos/common/protocol/external"
 	"tp-distribuidos/gateway/gateway"
 )
@@ -98,6 +99,8 @@ func loadConfig() (gateway.GatewayConfig, error) {
 }
 
 func run() int {
+	healthcheck.Start()
+
 	config, err := loadConfig()
 	if err != nil {
 		slog.Error("While loading config", "err", err)

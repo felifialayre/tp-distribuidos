@@ -7,6 +7,7 @@ import (
 	"syscall"
 
 	"tp-distribuidos/common/envconfig"
+	"tp-distribuidos/common/healthcheck"
 	"tp-distribuidos/image_downloader/image_downloader"
 )
 
@@ -30,6 +31,8 @@ func loadConfig() (image_downloader.Config, error) {
 }
 
 func run() int {
+	healthcheck.Start()
+
 	config, err := loadConfig()
 	if err != nil {
 		slog.Error("While loading config", "err", err)

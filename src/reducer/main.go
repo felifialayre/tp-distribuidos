@@ -7,6 +7,7 @@ import (
 	"syscall"
 
 	"tp-distribuidos/common/envconfig"
+	"tp-distribuidos/common/healthcheck"
 	"tp-distribuidos/reducer/reducer"
 )
 
@@ -27,6 +28,8 @@ func loadConfig() (reducer.Config, error) {
 }
 
 func run() int {
+	healthcheck.Start()
+
 	config, err := loadConfig()
 	if err != nil {
 		slog.Error("While loading config", "err", err)
