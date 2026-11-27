@@ -98,6 +98,32 @@ func seq(n int) []int {
 	return list
 }
 
+// nodos que vigila el monitor: todos menos rabbitmq (se asume confiable) y los clientes
+func monitoredNodes(n Nodes) []string {
+	replicas := []struct {
+		name   string
+		amount int
+	}{
+		{"gateway", n.Gateway},
+		{"filter", n.Filter},
+		{"image_downloader", n.ImageDownloader},
+		{"stopwords", n.Stopwords},
+		{"join", n.Join},
+		{"accumulator", n.Accumulator},
+		{"reducer", n.Reducer},
+		{"sorter", n.Sorter},
+		{"join_average", n.JoinAverage},
+		{"above_average", n.AboveAverage},
+	}
+	var nodes []string
+	for _, r := range replicas {
+		for i := range r.amount {
+			nodes = append(nodes, fmt.Sprintf("%s_%d", r.name, i))
+		}
+	}
+	return nodes
+}
+
 // los clientes eligen un gateway al azar de esta lista
 func gatewayAddresses(n int) string {
 	addresses := make([]string, n)
@@ -130,6 +156,8 @@ func run() int {
 	tmpl := template.Must(template.New("compose").Funcs(template.FuncMap{
 		"seq":              seq,
 		"gatewayAddresses": gatewayAddresses,
+		"monitoredNodes":   monitoredNodes,
+		"join":             strings.Join,
 	}).Parse(composeTemplate))
 
 	file, err := os.Create(outputPath)

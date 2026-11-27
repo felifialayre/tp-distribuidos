@@ -102,6 +102,8 @@ def main():
         sys.exit(1)
     failed = False
     for client in sorted(os.listdir(EXPECTED_DIR)):
+        if not os.path.isdir(os.path.join(EXPECTED_DIR, client)):
+            continue  # ej. el .DS_Store que crea el finder
         for query, compare in COMPARATORS.items():
             got_path = os.path.join(OUTPUT_DIR, client, f'{query}.csv')
             expected = read_csv(os.path.join(EXPECTED_DIR, client, f'{query}.csv'))

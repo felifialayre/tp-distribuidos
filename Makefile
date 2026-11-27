@@ -52,3 +52,8 @@ test:
 	done
 	$(PYTHON) scripts/compare.py
 .PHONY: test
+
+# mata contenedores al azar (ver scripts/chaos_monkey.py)
+chaos:
+	$(PYTHON) scripts/chaos_monkey.py $(ARGS)
+.PHONY: chaos

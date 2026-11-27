@@ -7,6 +7,7 @@ name: tp-distribuidos
 
 services:
   rabbitmq:
+    container_name: rabbitmq
     build: ./src/rabbitmq
     ports:
       - "15672:15672"
@@ -18,6 +19,7 @@ services:
       start_period: 10s
 {{range $i := seq .Gateway}}
   gateway_{{$i}}:
+    container_name: gateway_{{$i}}
     build:
       context: ./src
       dockerfile: gateway/Dockerfile
@@ -40,6 +42,7 @@ services:
 {{end -}}
 {{range $i := seq .Filter}}
   filter_{{$i}}:
+    container_name: filter_{{$i}}
     build:
       context: ./src
       dockerfile: filter/Dockerfile
@@ -62,6 +65,7 @@ services:
 {{end -}}
 {{range $i := seq .ImageDownloader}}
   image_downloader_{{$i}}:
+    container_name: image_downloader_{{$i}}
     build:
       context: ./src
       dockerfile: image_downloader/Dockerfile
@@ -84,6 +88,7 @@ services:
 {{end -}}
 {{range $i := seq .Stopwords}}
   stopwords_{{$i}}:
+    container_name: stopwords_{{$i}}
     build:
       context: ./src
       dockerfile: stopwords/Dockerfile
@@ -110,6 +115,7 @@ services:
 {{end -}}
 {{range $i := seq .Join}}
   join_{{$i}}:
+    container_name: join_{{$i}}
     build:
       context: ./src
       dockerfile: join/Dockerfile
@@ -128,6 +134,7 @@ services:
 {{end -}}
 {{range $i := seq .Accumulator}}
   accumulator_{{$i}}:
+    container_name: accumulator_{{$i}}
     build:
       context: ./src
       dockerfile: accumulator/Dockerfile
@@ -150,6 +157,7 @@ services:
 {{end -}}
 {{range $i := seq .Reducer}}
   reducer_{{$i}}:
+    container_name: reducer_{{$i}}
     build:
       context: ./src
       dockerfile: reducer/Dockerfile
@@ -169,6 +177,7 @@ services:
 {{end -}}
 {{range $i := seq .Sorter}}
   sorter_{{$i}}:
+    container_name: sorter_{{$i}}
     build:
       context: ./src
       dockerfile: sorter/Dockerfile
@@ -186,6 +195,7 @@ services:
 {{end -}}
 {{range $i := seq .JoinAverage}}
   join_average_{{$i}}:
+    container_name: join_average_{{$i}}
     build:
       context: ./src
       dockerfile: join_average/Dockerfile
@@ -205,6 +215,7 @@ services:
 {{end -}}
 {{range $i := seq .AboveAverage}}
   above_average_{{$i}}:
+    container_name: above_average_{{$i}}
     build:
       context: ./src
       dockerfile: above_average/Dockerfile
@@ -221,8 +232,30 @@ services:
       rabbitmq:
         condition: service_healthy
 {{end -}}
+{{with .}}
+  monitor_0:
+    container_name: monitor_0
+    build:
+      context: ./src
+      dockerfile: monitor/Dockerfile
+    environment:
+      MONITORED_NODES: {{join (monitoredNodes .) ","}}
+      HEALTHCHECK_INTERVAL_MS: "1000"
+      HEALTHCHECK_TIMEOUT_MS: "500"
+      HEALTHCHECK_MAX_MISSES: "3"
+      RESTART_GRACE_MS: "5000"
+    volumes:
+      # con el socket de docker el monitor puede relanzar contenedores (docker-in-docker)
+      - /var/run/docker.sock:/var/run/docker.sock
+    # depende de todos los nodos asi compose lo frena primero en el down y no relanza lo que se esta bajando
+    depends_on:
+{{- range $node := monitoredNodes .}}
+      - {{$node}}
+{{- end}}
+{{end -}}
 {{range $i := seq .Clients}}
   client_{{$i}}:
+    container_name: client_{{$i}}
     build:
       context: ./src
       dockerfile: client/Dockerfile
