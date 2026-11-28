@@ -124,7 +124,7 @@ func (j *JoinAverage) handleMessage(data []byte) error {
 	if op != inner.OpPartialAverage {
 		return inner.ErrUnexpectedOpcode
 	}
-	header, partial, err := inner.DecodePartialAverage(data)
+	header, partial, _, err := inner.DecodePartialAverage(data)
 	if err != nil {
 		return err
 	}

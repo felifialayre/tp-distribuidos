@@ -38,6 +38,7 @@ type clientState struct {
 
 type AboveAverageFilter struct {
 	mom                   middleware.MultiRabbitMiddleware
+	aboveAverageID        int // con el que firma los EndOfResults que emite
 	stopwordsAmount       int
 	outputGatewayExchange string
 	clients               map[string]*clientState
@@ -51,6 +52,7 @@ func NewAboveAverageFilter(config Config) (*AboveAverageFilter, error) {
 		return nil, errors.New("above average filter needs OUTPUT_GATEWAY_EXCHANGE")
 	}
 	f := &AboveAverageFilter{
+		aboveAverageID:        config.AboveAverageID,
 		stopwordsAmount:       config.StopwordsAmount,
 		outputGatewayExchange: config.OutputGatewayExchange,
 		clients:               make(map[string]*clientState),
@@ -124,7 +126,7 @@ func (f *AboveAverageFilter) handleMessage(data []byte) error {
 		}
 		return nil
 	case inner.OpEndOfRecords:
-		header, err := inner.DecodeEndOfRecords(data)
+		header, _, err := inner.DecodeEndOfRecords(data)
 		if err != nil {
 			return err
 		}
@@ -166,7 +168,7 @@ func (f *AboveAverageFilter) tryFilter(header inner.Header) error {
 			return err
 		}
 	}
-	return f.send(header.GatewayID, inner.EncodeEndOfResults(header, inner.Q5))
+	return f.send(header.GatewayID, inner.EncodeEndOfResults(header, inner.Q5, f.aboveAverageID))
 }
 
 func (f *AboveAverageFilter) client(clientID string) *clientState {

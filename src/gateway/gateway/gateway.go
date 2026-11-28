@@ -237,7 +237,7 @@ func (g *Gateway) dispatchResult(data []byte) error {
 		})
 		return nil
 	case inner.OpEndOfResults:
-		header, query, err := inner.DecodeEndOfResults(data)
+		header, query, _, err := inner.DecodeEndOfResults(data)
 		if err != nil {
 			return err
 		}

@@ -49,6 +49,7 @@ type clientState struct {
 
 type Accumulator struct {
 	mom                 middleware.MultiRabbitMiddleware
+	accumulatorID       int // con el que firma el EOF y el parcial que emite
 	stopwordsAmount     int
 	outputExchange      string
 	reducerKeys         []string
@@ -62,6 +63,7 @@ func NewAccumulator(config Config) (*Accumulator, error) {
 		return nil, err
 	}
 	a := &Accumulator{
+		accumulatorID:       config.AccumulatorID,
 		stopwordsAmount:     config.StopwordsAmount,
 		outputExchange:      config.OutputReducerExchange,
 		reducerKeys:         keys(config.ReducerPrefix, config.ReducerAmount),
@@ -157,7 +159,7 @@ func (a *Accumulator) handleMessage(data []byte) error {
 		}
 		return nil
 	case inner.OpEndOfRecords:
-		header, err := inner.DecodeEndOfRecords(data)
+		header, _, err := inner.DecodeEndOfRecords(data)
 		if err != nil {
 			return err
 		}
@@ -194,14 +196,14 @@ func (a *Accumulator) handleEndOfRecords(header inner.Header) error {
 		return err
 	}
 
-	eof := middleware.Message{Body: string(inner.EncodeEndOfRecords(header))}
+	eof := middleware.Message{Body: string(inner.EncodeEndOfRecords(header, a.accumulatorID))}
 	if err := a.mom.Publish(a.outputExchange, a.reducerKeys, eof); err != nil {
 		return err
 	}
 
 	// todos los parciales de un cliente van al mismo join average; el parcial hace de EOF
 	key := a.joinAverageKeys[route(header.ClientID, len(a.joinAverageKeys))]
-	body := inner.EncodePartialAverage(header, state.partialAverage)
+	body := inner.EncodePartialAverage(header, state.partialAverage, a.accumulatorID)
 	return a.mom.Publish(a.joinAverageExchange, []string{key}, middleware.Message{Body: string(body)})
 }
 

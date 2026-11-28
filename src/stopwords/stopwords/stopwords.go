@@ -49,6 +49,7 @@ type Config struct {
 
 type StopwordsFilter struct {
 	mom                middleware.MultiRabbitMiddleware
+	stopwordsID        int // con el que firma los EOF que emite
 	filterAmount       int
 	outputJoinExchange string
 	outputJoinKeys     []string
@@ -72,6 +73,7 @@ func NewStopwordsFilter(config Config) (*StopwordsFilter, error) {
 		return nil, err
 	}
 	s := &StopwordsFilter{
+		stopwordsID:        config.StopwordsID,
 		filterAmount:       config.FilterAmount,
 		outputJoinExchange: config.OutputJoinExchange,
 		outputJoinKeys:     keys(config.JoinPrefix, config.JoinAmount),
@@ -186,7 +188,7 @@ func (s *StopwordsFilter) handleMessage(data []byte) error {
 		}
 		return s.handleAbstract(header, abstract)
 	case inner.OpEndOfRecords:
-		header, err := inner.DecodeEndOfRecords(data)
+		header, _, err := inner.DecodeEndOfRecords(data)
 		if err != nil {
 			return err
 		}
@@ -266,7 +268,7 @@ func (s *StopwordsFilter) handleEndOfRecords(header inner.Header) error {
 	}
 
 	// le aviso a todas las replicas del join, de los accumulators y de los above average filters
-	eof := middleware.Message{Body: string(inner.EncodeEndOfRecords(header))}
+	eof := middleware.Message{Body: string(inner.EncodeEndOfRecords(header, s.stopwordsID))}
 	if err := s.mom.Publish(s.outputJoinExchange, s.outputJoinKeys, eof); err != nil {
 		return err
 	}

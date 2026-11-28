@@ -33,6 +33,7 @@ type clientState struct {
 
 type Sorter struct {
 	mom           middleware.MultiRabbitMiddleware
+	sorterID      int
 	reducerAmount int
 	outputGateway string
 	clients       map[string]*clientState
@@ -46,6 +47,7 @@ func NewSorter(config Config) (*Sorter, error) {
 		return nil, errors.New("sorter needs OUTPUT_GATEWAY_EXCHANGE")
 	}
 	s := &Sorter{
+		sorterID:      config.SorterID,
 		reducerAmount: config.ReducerAmount,
 		outputGateway: config.OutputGatewayExchange,
 		clients:       make(map[string]*clientState),
@@ -111,7 +113,7 @@ func (s *Sorter) handleMessage(data []byte) error {
 		s.handleWordCounts(header, counts)
 		return nil
 	case inner.OpEndOfRecords:
-		header, err := inner.DecodeEndOfRecords(data)
+		header, _, err := inner.DecodeEndOfRecords(data)
 		if err != nil {
 			return err
 		}
@@ -142,7 +144,7 @@ func (s *Sorter) handleEndOfRecords(header inner.Header) error {
 			return err
 		}
 	}
-	return s.send(header.GatewayID, inner.EncodeEndOfResults(header, inner.Q4))
+	return s.send(header.GatewayID, inner.EncodeEndOfResults(header, inner.Q4, s.sorterID))
 }
 
 func (s *Sorter) client(clientID string) *clientState {

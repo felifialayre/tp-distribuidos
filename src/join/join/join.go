@@ -41,6 +41,7 @@ type clientState struct {
 
 type Join struct {
 	mom                   middleware.MultiRabbitMiddleware
+	joinID                int // con el que firma los EndOfResults que emite
 	stopwordsAmount       int
 	outputGatewayExchange string
 	// la key es el header: dice cliente y gateway. Deberia ser solo del gateway a priori, pero creo que
@@ -61,6 +62,7 @@ func NewJoin(config Config) (*Join, error) {
 		return nil, errors.New("join needs BATCH_BYTES")
 	}
 	j := &Join{
+		joinID:                config.JoinID,
 		stopwordsAmount:       config.StopwordsAmount,
 		outputGatewayExchange: config.OutputGatewayExchange,
 		clients:               make(map[string]*clientState),
@@ -135,7 +137,7 @@ func (j *Join) handleMessage(data []byte) error {
 		}
 		return nil
 	case inner.OpEndOfRecords:
-		header, err := inner.DecodeEndOfRecords(data)
+		header, _, err := inner.DecodeEndOfRecords(data)
 		if err != nil {
 			return err
 		}
@@ -184,7 +186,7 @@ func (j *Join) handleEndOfRecords(header inner.Header) error {
 	if err := j.batches.FlushAll(); err != nil {
 		return err
 	}
-	return j.send(header.GatewayID, inner.EncodeEndOfResults(header, inner.Q3))
+	return j.send(header.GatewayID, inner.EncodeEndOfResults(header, inner.Q3, j.joinID))
 }
 
 func (j *Join) client(clientID string) *clientState {

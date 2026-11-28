@@ -55,6 +55,7 @@ type clientState struct {
 
 type ImageDownloader struct {
 	mom                   middleware.MultiRabbitMiddleware
+	idownloaderID         int
 	fetcher               *Fetcher
 	filterAmount          int
 	workers               int
@@ -78,6 +79,7 @@ func NewImageDownloader(config Config) (*ImageDownloader, error) {
 		return nil, errors.New("image downloader needs IDOWNLOADER_WORKERS >= 1")
 	}
 	downloader := &ImageDownloader{
+		idownloaderID:         config.IDownloaderID,
 		fetcher:               NewFetcher(config.UserAgent, time.Duration(config.HTTPTimeoutSeconds)*time.Second, config.MaxRetries, config.MaxDownloadMbps),
 		filterAmount:          config.FilterAmount,
 		workers:               config.Workers,
@@ -164,7 +166,7 @@ func (downloader *ImageDownloader) callback(msg middleware.Message, ack func(), 
 		}
 		downloader.enqueueBiography(header, biography, ack) // el ack lo hace el worker
 	case inner.OpEndOfRecords:
-		header, err := inner.DecodeEndOfRecords(data)
+		header, _, err := inner.DecodeEndOfRecords(data)
 		if err != nil {
 			slog.Error("Decodificando EOF", "err", err)
 			nack()
@@ -257,7 +259,7 @@ func (downloader *ImageDownloader) barrierReachedLocked(clientID string, state *
 
 func (downloader *ImageDownloader) sendEndOfResults(header inner.Header) {
 	slog.Info("Q2 terminado", "client", header.ClientID)
-	body := inner.EncodeEndOfResults(header, inner.Q2)
+	body := inner.EncodeEndOfResults(header, inner.Q2, downloader.idownloaderID)
 	if err := downloader.mom.Publish(downloader.outputGatewayExchange, []string{header.GatewayID}, middleware.Message{Body: string(body)}); err != nil {
 		slog.Error("Publicando EndOfResults(Q2)", "client", header.ClientID, "err", err)
 	}

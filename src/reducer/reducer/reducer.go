@@ -36,6 +36,7 @@ type clientState struct {
 
 type Reducer struct {
 	mom               middleware.MultiRabbitMiddleware
+	reducerID         int
 	accumulatorAmount int
 	outputExchange    string
 	sorterKeys        []string
@@ -47,6 +48,7 @@ func NewReducer(config Config) (*Reducer, error) {
 		return nil, err
 	}
 	r := &Reducer{
+		reducerID:         config.ReducerID,
 		accumulatorAmount: config.AccumulatorAmount,
 		outputExchange:    config.OutputSorterExchange,
 		sorterKeys:        keys(config.SorterPrefix, config.SorterAmount),
@@ -131,7 +133,7 @@ func (r *Reducer) handleMessage(data []byte) error {
 		r.handleWordCounts(header, counts)
 		return nil
 	case inner.OpEndOfRecords:
-		header, err := inner.DecodeEndOfRecords(data)
+		header, _, err := inner.DecodeEndOfRecords(data)
 		if err != nil {
 			return err
 		}
@@ -169,7 +171,7 @@ func (r *Reducer) handleEndOfRecords(header inner.Header) error {
 			return err
 		}
 	}
-	eof := middleware.Message{Body: string(inner.EncodeEndOfRecords(header))}
+	eof := middleware.Message{Body: string(inner.EncodeEndOfRecords(header, r.reducerID))}
 	return r.mom.Publish(r.outputExchange, key, eof)
 }
 

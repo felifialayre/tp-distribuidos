@@ -13,6 +13,10 @@ import (
 	"tp-distribuidos/common/socket"
 )
 
+// cada cliente tiene un solo gateway, asi que el EOF que va a los filters siempre
+// viene del mismo emisor (si un filter contara EOFs, su barrera seria de 1)
+const singleGateway = 0
+
 type clientHandler struct {
 	clientID   string
 	gatewayID  string
@@ -197,7 +201,7 @@ func (h *clientHandler) publishRecord(row *parquet_row.ParquetRow) error {
 }
 
 func (h *clientHandler) publishEndOfRecords() error {
-	eof := inner.EncodeEndOfRecords(h.header())
+	eof := inner.EncodeEndOfRecords(h.header(), singleGateway)
 	return h.mom.Publish(h.exchange, h.filterKeys, middleware.Message{Body: string(eof)}) // a todas las replicas
 }
 

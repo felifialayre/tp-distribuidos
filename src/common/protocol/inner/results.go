@@ -130,24 +130,29 @@ func DecodeQ3Result(data []byte) (Header, Q3Result, error) {
 	return h, Q3Result{Words: words}, nil
 }
 
-func EncodeEndOfResults(h Header, q Query) []byte {
-	msg := appendHeader(make([]byte, 0, headerSize(h)+1), OpEndOfResults, h)
-	return append(msg, byte(q))
+func EncodeEndOfResults(h Header, q Query, sender int) []byte {
+	msg := appendHeader(make([]byte, 0, headerSize(h)+5), OpEndOfResults, h)
+	msg = append(msg, byte(q))
+	return appendUint32(msg, uint32(sender))
 }
 
-func DecodeEndOfResults(data []byte) (Header, Query, error) {
+func DecodeEndOfResults(data []byte) (Header, Query, int, error) {
 	r := bytes.NewReader(data)
 
 	h, err := readHeader(r, OpEndOfResults)
 	if err != nil {
-		return Header{}, 0, err
+		return Header{}, 0, 0, err
 	}
 	q, err := r.ReadByte()
 	if err != nil {
-		return Header{}, 0, io.ErrUnexpectedEOF
+		return Header{}, 0, 0, io.ErrUnexpectedEOF
+	}
+	sender, err := readUint32(r)
+	if err != nil {
+		return Header{}, 0, 0, err
 	}
 	if r.Len() != 0 {
-		return Header{}, 0, io.ErrShortBuffer
+		return Header{}, 0, 0, io.ErrShortBuffer
 	}
-	return h, Query(q), nil
+	return h, Query(q), int(sender), nil
 }

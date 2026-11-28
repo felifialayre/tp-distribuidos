@@ -41,6 +41,7 @@ type FilterConfig struct {
 
 type Filter struct {
 	mom                       middleware.MultiRabbitMiddleware
+	filterID                  int // con el que firma los EOF que emite
 	outputStopwordsExchange   string
 	outputStopwordsKeys       []string // una clave de ruteo por replica de stopwords
 	outputIDownloaderExchange string
@@ -53,6 +54,7 @@ func NewFilter(config FilterConfig) (*Filter, error) {
 		return nil, err
 	}
 	f := &Filter{
+		filterID:                  config.FilterID,
 		outputStopwordsExchange:   config.OutputStopwordsExchange,
 		outputStopwordsKeys:       keys(config.StopwordsPrefix, config.StopwordsAmount),
 		outputIDownloaderExchange: config.OutputIDownloaderExchange,
@@ -144,7 +146,8 @@ func (f *Filter) handleMessage(data []byte) error {
 		}
 		return f.handleRecord(header, record)
 	case inner.OpEndOfRecords:
-		header, err := inner.DecodeEndOfRecords(data)
+		// el emisor no se usa: el filter no tiene barrera, reenvia el EOF al recibirlo
+		header, _, err := inner.DecodeEndOfRecords(data)
 		if err != nil {
 			return err
 		}
@@ -217,11 +220,11 @@ func (f *Filter) q345(header inner.Header, row inner.Record) error {
 
 func (f *Filter) handleEndOfRecords(header inner.Header) error {
 	//manda EOF al gateway (flujo q1)
-	if err := f.send(header.GatewayID, inner.EncodeEndOfResults(header, inner.Q1)); err != nil {
+	if err := f.send(header.GatewayID, inner.EncodeEndOfResults(header, inner.Q1, f.filterID)); err != nil {
 		return err
 	}
 
-	eof := inner.EncodeEndOfRecords(header)
+	eof := inner.EncodeEndOfRecords(header, f.filterID)
 
 	// manda EOF al image downloader (flujo q2)
 	if err := f.mom.Publish(f.outputIDownloaderExchange, f.outputIDownloaderKeys, middleware.Message{Body: string(eof)}); err != nil {
