@@ -32,6 +32,7 @@ services:
       JOIN_AMOUNT: "{{$.Join}}"
       ABOVE_AVERAGE_AMOUNT: "{{$.AboveAverage}}"
       IDOWNLOADER_AMOUNT: "{{$.ImageDownloader}}"
+      SORTER_AMOUNT: "{{$.Sorter}}"
       RESULT_BATCH_SIZE: "1048576"
       INPUT_RESULTS_EXCHANGE: results
       MOM_HOST: rabbitmq

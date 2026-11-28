@@ -58,6 +58,11 @@ func loadConfig() (gateway.GatewayConfig, error) {
 		return gateway.GatewayConfig{}, errors.New("IDOWNLOADER_AMOUNT environment variable is required and must be a positive number")
 	}
 
+	sorterAmount, err := strconv.Atoi(os.Getenv("SORTER_AMOUNT"))
+	if err != nil || sorterAmount < 1 {
+		return gateway.GatewayConfig{}, errors.New("SORTER_AMOUNT environment variable is required and must be a positive number")
+	}
+
 	resultBatchSize := _DEFAULT_RESULT_BATCH_SIZE
 	if value := os.Getenv("RESULT_BATCH_SIZE"); value != "" {
 		n, err := strconv.Atoi(value)
@@ -91,6 +96,7 @@ func loadConfig() (gateway.GatewayConfig, error) {
 		JoinAmount:         joinAmount,
 		AboveAverageAmount: aboveAverageAmount,
 		IDownloaderAmount:  idownloaderAmount,
+		SorterAmount:       sorterAmount,
 		ResultBatchSize:    resultBatchSize,
 		ResultsExchange:    resultsExchange,
 		MomHost:            momHost,

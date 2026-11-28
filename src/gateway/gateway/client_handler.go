@@ -30,7 +30,7 @@ type clientHandler struct {
 	batches         map[external.Query]*external.ResultBuffer
 }
 
-func newClientHandler(clientID, gatewayID string, conn net.Conn, mom middleware.MultiRabbitMiddleware, exchange string, filterKeys []string, joinAmount, aboveAverageAmount, idownloaderAmount, resultBatchSize int) *clientHandler {
+func newClientHandler(clientID, gatewayID string, conn net.Conn, mom middleware.MultiRabbitMiddleware, exchange string, filterKeys []string, joinAmount, aboveAverageAmount, idownloaderAmount, sorterAmount, resultBatchSize int) *clientHandler {
 	return &clientHandler{
 		clientID:   clientID,
 		gatewayID:  gatewayID,
@@ -39,7 +39,7 @@ func newClientHandler(clientID, gatewayID string, conn net.Conn, mom middleware.
 		mom:        mom,
 		exchange:   exchange,
 		filterKeys: filterKeys,
-		pending:    map[external.Query]int{external.Q1: len(filterKeys), external.Q2: idownloaderAmount, external.Q3: joinAmount, external.Q4: 1, external.Q5: aboveAverageAmount},
+		pending:    map[external.Query]int{external.Q1: len(filterKeys), external.Q2: idownloaderAmount, external.Q3: joinAmount, external.Q4: sorterAmount, external.Q5: aboveAverageAmount},
 
 		resultBatchSize: resultBatchSize,
 		batches:         make(map[external.Query]*external.ResultBuffer),

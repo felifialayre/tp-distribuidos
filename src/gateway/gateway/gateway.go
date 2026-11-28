@@ -23,6 +23,7 @@ type GatewayConfig struct {
 	JoinAmount         int
 	AboveAverageAmount int
 	IDownloaderAmount  int
+	SorterAmount       int
 	ResultBatchSize    int // bytes; tamano a partir del cual se manda un batch de resultados al cliente
 	ResultsExchange    string
 	MomHost            string
@@ -142,6 +143,7 @@ func (g *Gateway) addClient(conn net.Conn) (*clientHandler, bool) {
 		g.config.JoinAmount,
 		g.config.AboveAverageAmount,
 		g.config.IDownloaderAmount,
+		g.config.SorterAmount,
 		g.config.ResultBatchSize,
 	)
 	g.clients[client.clientID] = client
