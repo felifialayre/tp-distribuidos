@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"math"
 
+	"tp-distribuidos/common/barrier"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/protocol/inner"
 )
@@ -28,10 +29,12 @@ type Config struct {
 	MomPort int
 }
 
+// Los parciales se guardan uno por accumulator y se suman al completarse, en vez de
+// ir sumandolos al llegar, un accumulator que se cayo puede republicar el suyo, y
+// sumado dos veces corrompe el promedio.
 type clientState struct {
-	words            uint64 // suma de los parciales
-	abstracts        uint64
-	partialsReceived int
+	partials     []inner.PartialAverage // indexado por accumulator
+	accumulators *barrier.Barrier
 }
 
 type JoinAverage struct {
@@ -124,32 +127,45 @@ func (j *JoinAverage) handleMessage(data []byte) error {
 	if op != inner.OpPartialAverage {
 		return inner.ErrUnexpectedOpcode
 	}
-	header, partial, _, err := inner.DecodePartialAverage(data)
+	header, partial, sender, err := inner.DecodePartialAverage(data)
 	if err != nil {
 		return err
 	}
-	return j.handlePartialAverage(header, partial)
+	return j.handlePartialAverage(header, partial, sender)
 }
 
-// suma el parcial de un accumulator; con los de todos manda el total a los above average filters
-func (j *JoinAverage) handlePartialAverage(header inner.Header, partial inner.PartialAverage) error {
+// guarda el parcial de un accumulator; con los de todos manda el total a los above average filters
+func (j *JoinAverage) handlePartialAverage(header inner.Header, partial inner.PartialAverage, sender int) error {
 	state, ok := j.clients[header.ClientID]
 	if !ok {
-		state = &clientState{}
+		state = &clientState{
+			partials:     make([]inner.PartialAverage, j.accumulatorAmount),
+			accumulators: barrier.New(j.accumulatorAmount),
+		}
 		j.clients[header.ClientID] = state
 	}
-	state.words += partial.Words
-	state.abstracts += partial.Abstracts
-	state.partialsReceived++
-	if state.partialsReceived < j.accumulatorAmount {
+	if state.accumulators.Finished() {
+		return nil // el cliente ya cerro, parcial repetido o tardio
+	}
+	if state.accumulators.Add(sender) {
+		state.partials[sender] = partial
+	}
+	if !state.accumulators.TryFinish() {
 		return nil // faltan accumulators por terminar
 	}
-	delete(j.clients, header.ClientID)
-	average := inner.Average{Value: math.Inf(1)} // sin abstracts anteriores a 2021 ningun articulo lo supera
-	if state.abstracts > 0 {
-		average.Value = float64(state.words) / float64(state.abstracts)
+
+	var words, abstracts uint64
+	for _, p := range state.partials {
+		words += p.Words
+		abstracts += p.Abstracts
 	}
-	slog.Info("Average ready", "client", header.ClientID, "average", average.Value, "abstracts", state.abstracts)
+	state.partials = nil // ya no hace falta, queda solo la barrera
+
+	average := inner.Average{Value: math.Inf(1)} // sin abstracts anteriores a 2021 ningun articulo lo supera
+	if abstracts > 0 {
+		average.Value = float64(words) / float64(abstracts)
+	}
+	slog.Info("Average ready", "client", header.ClientID, "average", average.Value, "abstracts", abstracts)
 
 	body := inner.EncodeAverage(header, average)
 	return j.mom.Publish(j.outputExchange, j.aboveAverageKeys, middleware.Message{Body: string(body)})

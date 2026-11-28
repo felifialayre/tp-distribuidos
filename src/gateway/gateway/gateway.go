@@ -237,7 +237,7 @@ func (g *Gateway) dispatchResult(data []byte) error {
 		})
 		return nil
 	case inner.OpEndOfResults:
-		header, query, _, err := inner.DecodeEndOfResults(data)
+		header, query, sender, err := inner.DecodeEndOfResults(data)
 		if err != nil {
 			return err
 		}
@@ -246,7 +246,7 @@ func (g *Gateway) dispatchResult(data []byte) error {
 			return err
 		}
 		g.sendToClient(header.ClientID, func(client *clientHandler) error {
-			return client.sendEndOfResults(externalQuery)
+			return client.sendEndOfResults(externalQuery, sender)
 		})
 		return nil
 	default:

@@ -14,7 +14,7 @@ func New(expected int) *Barrier {
 	return &Barrier{senders: make([]bool, expected)}
 }
 
-// Add marca que la replica sender aviso. Devuelve true solo la primera vez: un
+// Add marca que la replica sender aviso. Devuelve true solo la primera vez, un
 // emisor repetido, o fuera de rango, no cambia el estado.
 func (b *Barrier) Add(sender int) bool {
 	if sender < 0 || sender >= len(b.senders) || b.senders[sender] {
@@ -30,7 +30,7 @@ func (b *Barrier) Complete() bool {
 	return b.received == len(b.senders)
 }
 
-// TryFinish devuelve true UNA sola vez: cuando la barrera esta completa y todavia
+// TryFinish devuelve true UNA sola vez, cuando la barrera esta completa y todavia
 // no se cerro. La idea es que en caso de caídas se vuelva a construir el estado
 // de la barrera y puede volver a dar true
 // Esta separado de Complete porque algunos nodos tienen condiciones adicionales como

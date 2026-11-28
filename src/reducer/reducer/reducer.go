@@ -6,6 +6,7 @@ import (
 	"hash/crc32"
 	"log/slog"
 
+	"tp-distribuidos/common/barrier"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/protocol/inner"
 	"tp-distribuidos/common/ranking"
@@ -30,8 +31,8 @@ type Config struct {
 }
 
 type clientState struct {
-	counts      map[string]uint32
-	eofReceived int
+	counts       map[string]uint32
+	accumulators *barrier.Barrier
 }
 
 type Reducer struct {
@@ -133,11 +134,11 @@ func (r *Reducer) handleMessage(data []byte) error {
 		r.handleWordCounts(header, counts)
 		return nil
 	case inner.OpEndOfRecords:
-		header, _, err := inner.DecodeEndOfRecords(data)
+		header, sender, err := inner.DecodeEndOfRecords(data)
 		if err != nil {
 			return err
 		}
-		return r.handleEndOfRecords(header)
+		return r.handleEndOfRecords(header, sender)
 	default:
 		return inner.ErrUnexpectedOpcode
 	}
@@ -145,24 +146,30 @@ func (r *Reducer) handleMessage(data []byte) error {
 
 func (r *Reducer) handleWordCounts(header inner.Header, counts []inner.WordCount) {
 	state := r.client(header.ClientID)
+	if state.accumulators.Finished() {
+		return // el cliente ya cerro, conteos repetidos de un accumulator que se cayo y volvio
+	}
 	for _, wc := range counts {
 		state.counts[wc.Word] += wc.Count
 	}
 }
 
-func (r *Reducer) handleEndOfRecords(header inner.Header) error {
+func (r *Reducer) handleEndOfRecords(header inner.Header, sender int) error {
 	state := r.client(header.ClientID)
-	state.eofReceived++
-	if state.eofReceived < r.accumulatorAmount {
+	if state.accumulators.Finished() {
+		return nil // el cliente ya cerro, EOF repetido o tardio
+	}
+	state.accumulators.Add(sender)
+	if !state.accumulators.TryFinish() {
 		return nil
 	}
-	delete(r.clients, header.ClientID)
 
 	top := ranking.NewTopN(ranking.TopSize)
 	for word, count := range state.counts {
 		top.Add(inner.WordCount{Word: word, Count: count})
 	}
 	slog.Info("Partial top ready", "client", header.ClientID, "words", len(state.counts))
+	state.counts = nil // ya no hace falta, queda solo la barrera
 
 	key := []string{r.sorterKeys[crc32.ChecksumIEEE([]byte(header.ClientID))%uint32(len(r.sorterKeys))]}
 	if items := top.Items(); len(items) > 0 {
@@ -178,7 +185,7 @@ func (r *Reducer) handleEndOfRecords(header inner.Header) error {
 func (r *Reducer) client(clientID string) *clientState {
 	state, ok := r.clients[clientID]
 	if !ok {
-		state = &clientState{counts: make(map[string]uint32)}
+		state = &clientState{counts: make(map[string]uint32), accumulators: barrier.New(r.accumulatorAmount)}
 		r.clients[clientID] = state
 	}
 	return state

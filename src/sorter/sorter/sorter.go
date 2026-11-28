@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"tp-distribuidos/common/barrier"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/protocol/inner"
 	"tp-distribuidos/common/ranking"
@@ -27,8 +28,8 @@ type Config struct {
 }
 
 type clientState struct {
-	top         *ranking.TopN
-	eofReceived int
+	top      *ranking.TopN
+	reducers *barrier.Barrier
 }
 
 type Sorter struct {
@@ -113,11 +114,11 @@ func (s *Sorter) handleMessage(data []byte) error {
 		s.handleWordCounts(header, counts)
 		return nil
 	case inner.OpEndOfRecords:
-		header, _, err := inner.DecodeEndOfRecords(data)
+		header, sender, err := inner.DecodeEndOfRecords(data)
 		if err != nil {
 			return err
 		}
-		return s.handleEndOfRecords(header)
+		return s.handleEndOfRecords(header, sender)
 	default:
 		return inner.ErrUnexpectedOpcode
 	}
@@ -125,21 +126,28 @@ func (s *Sorter) handleMessage(data []byte) error {
 
 func (s *Sorter) handleWordCounts(header inner.Header, counts []inner.WordCount) {
 	state := s.client(header.ClientID)
+	if state.reducers.Finished() {
+		return // el cliente ya cerro, top repetido de un reducer que se cayo y volvio
+	}
 	for _, wc := range counts {
 		state.top.Add(wc)
 	}
 }
 
-func (s *Sorter) handleEndOfRecords(header inner.Header) error {
+func (s *Sorter) handleEndOfRecords(header inner.Header, sender int) error {
 	state := s.client(header.ClientID)
-	state.eofReceived++
-	if state.eofReceived < s.reducerAmount {
+	if state.reducers.Finished() {
+		return nil // el cliente ya cerro, EOF repetido o tardio
+	}
+	state.reducers.Add(sender)
+	if !state.reducers.TryFinish() {
 		return nil
 	}
-	delete(s.clients, header.ClientID)
 	slog.Info("Top 20 ready", "client", header.ClientID)
 
-	if items := state.top.Items(); len(items) > 0 {
+	items := state.top.Items()
+	state.top = nil // ya no hace falta, queda solo la barrera
+	if len(items) > 0 {
 		if err := s.send(header.GatewayID, inner.EncodeQ4Result(header, items)); err != nil {
 			return err
 		}
@@ -150,7 +158,7 @@ func (s *Sorter) handleEndOfRecords(header inner.Header) error {
 func (s *Sorter) client(clientID string) *clientState {
 	state, ok := s.clients[clientID]
 	if !ok {
-		state = &clientState{top: ranking.NewTopN(ranking.TopSize)}
+		state = &clientState{top: ranking.NewTopN(ranking.TopSize), reducers: barrier.New(s.reducerAmount)}
 		s.clients[clientID] = state
 	}
 	return state

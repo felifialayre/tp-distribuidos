@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 
+	"tp-distribuidos/common/barrier"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/parquet_row"
 	"tp-distribuidos/common/protocol/external"
@@ -25,8 +26,8 @@ type clientHandler struct {
 	mom        middleware.MultiRabbitMiddleware
 	exchange   string   // exchange al que se publican las filas
 	filterKeys []string // una clave de ruteo por replica del filter
-	// por consulta, cuantos EndOfResults faltan (uno por replica)
-	pending map[external.Query]int
+	// por consulta, que replicas ya mandaron su EndOfResults.
+	barriers map[external.Query]*barrier.Barrier
 
 	// los resultados no se mandan de a uno, se juntan por consulta hasta llegar a
 	// resultBatchSize bytes o hasta que termina la consulta (llegan todos sus EndOfResults)
@@ -43,7 +44,13 @@ func newClientHandler(clientID, gatewayID string, conn net.Conn, mom middleware.
 		mom:        mom,
 		exchange:   exchange,
 		filterKeys: filterKeys,
-		pending:    map[external.Query]int{external.Q1: len(filterKeys), external.Q2: idownloaderAmount, external.Q3: joinAmount, external.Q4: sorterAmount, external.Q5: aboveAverageAmount},
+		barriers: map[external.Query]*barrier.Barrier{
+			external.Q1: barrier.New(len(filterKeys)),
+			external.Q2: barrier.New(idownloaderAmount),
+			external.Q3: barrier.New(joinAmount),
+			external.Q4: barrier.New(sorterAmount),
+			external.Q5: barrier.New(aboveAverageAmount),
+		},
 
 		resultBatchSize: resultBatchSize,
 		batches:         make(map[external.Query]*external.ResultBuffer),
@@ -133,6 +140,10 @@ func (h *clientHandler) sendQ5Result(articles []inner.Q5Article) error {
 // resultBatchSize bytes, si la fila no entra en lo que queda, sale antes de agregarla,
 // asi un batch no pasa el tamano salvo que una sola fila ya lo pase.
 func (h *clientHandler) addResult(query external.Query, fields []string) error {
+	if replicas, ok := h.barriers[query]; ok && replicas.Finished() {
+		return nil // la consulta ya cerro, resultado repetido o tardio
+	}
+
 	batch, ok := h.batches[query]
 	if !ok {
 		batch = external.NewResultBuffer(query)
@@ -164,12 +175,18 @@ func (h *clientHandler) flush(query external.Query) error {
 	return nil
 }
 
-func (h *clientHandler) sendEndOfResults(query external.Query) error {
-	h.pending[query]--
-	if h.pending[query] > 0 {
+func (h *clientHandler) sendEndOfResults(query external.Query, sender int) error {
+	replicas, ok := h.barriers[query]
+	if !ok {
+		return fmt.Errorf("unexpected query %d", query)
+	}
+	if replicas.Finished() {
+		return nil // la consulta ya cerro, EndOfResults repetido o tardio
+	}
+	replicas.Add(sender)
+	if !replicas.TryFinish() {
 		return nil // faltan replicas por terminar esta consulta
 	}
-	delete(h.pending, query)
 
 	// lo que quedo juntando sale antes del EndOfResults, el cliente recibe todas las filas y despues el fin
 	if err := h.flush(query); err != nil {
@@ -181,7 +198,12 @@ func (h *clientHandler) sendEndOfResults(query external.Query) error {
 }
 
 func (h *clientHandler) complete() bool {
-	return len(h.pending) == 0
+	for _, replicas := range h.barriers {
+		if !replicas.Finished() {
+			return false
+		}
+	}
+	return true
 }
 
 func (h *clientHandler) publishRecord(row *parquet_row.ParquetRow) error {

@@ -146,7 +146,7 @@ func (f *Filter) handleMessage(data []byte) error {
 		}
 		return f.handleRecord(header, record)
 	case inner.OpEndOfRecords:
-		// el emisor no se usa: el filter no tiene barrera, reenvia el EOF al recibirlo
+		// el emisor no se usa, el filter no tiene barrera, reenvia el EOF al recibirlo
 		header, _, err := inner.DecodeEndOfRecords(data)
 		if err != nil {
 			return err

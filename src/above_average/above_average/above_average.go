@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"tp-distribuidos/common/barrier"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/protocol/inner"
 )
@@ -31,9 +32,9 @@ type Config struct {
 }
 
 type clientState struct {
-	articles    []inner.Q5Article // por ahora en memoria
-	average     *inner.Average    // nil hasta que llega del join average
-	eofReceived int
+	articles  []inner.Q5Article // por ahora en memoria
+	average   *inner.Average    // nil hasta que llega del join average
+	stopwords *barrier.Barrier
 }
 
 type AboveAverageFilter struct {
@@ -122,22 +123,33 @@ func (f *AboveAverageFilter) handleMessage(data []byte) error {
 		// viene un batch de articulos, pueden ser de distintos clientes
 		for _, a := range batch {
 			state := f.client(a.Header.ClientID)
+			if state.stopwords.Finished() {
+				continue // el cliente ya cerro, mensaje repetido/diferido
+			}
 			state.articles = append(state.articles, a.Article)
 		}
 		return nil
 	case inner.OpEndOfRecords:
-		header, _, err := inner.DecodeEndOfRecords(data)
+		header, sender, err := inner.DecodeEndOfRecords(data)
 		if err != nil {
 			return err
 		}
-		f.client(header.ClientID).eofReceived++
+		state := f.client(header.ClientID)
+		if state.stopwords.Finished() {
+			return nil // el cliente ya cerro, mensaje repetido/diferido
+		}
+		state.stopwords.Add(sender)
 		return f.tryFilter(header)
 	case inner.OpAverage:
 		header, average, err := inner.DecodeAverage(data)
 		if err != nil {
 			return err
 		}
-		f.client(header.ClientID).average = &average
+		state := f.client(header.ClientID)
+		if state.stopwords.Finished() {
+			return nil // el cliente ya cerro, promedio repetido o tardio
+		}
+		state.average = &average // asignar el mismo promedio dos veces no cambia nada
 		return f.tryFilter(header)
 	default:
 		return inner.ErrUnexpectedOpcode
@@ -148,10 +160,12 @@ func (f *AboveAverageFilter) handleMessage(data []byte) error {
 // lleguen en el orden que lleguen
 func (f *AboveAverageFilter) tryFilter(header inner.Header) error {
 	state := f.client(header.ClientID)
-	if state.eofReceived < f.stopwordsAmount || state.average == nil {
+	if !state.stopwords.Complete() || state.average == nil {
 		return nil
 	}
-	delete(f.clients, header.ClientID)
+	if !state.stopwords.TryFinish() {
+		return nil
+	}
 
 	var above []inner.Q5Article
 	for _, article := range state.articles {
@@ -160,6 +174,7 @@ func (f *AboveAverageFilter) tryFilter(header inner.Header) error {
 		}
 	}
 	slog.Info("Q5 filtered", "client", header.ClientID, "articles", len(state.articles), "above", len(above))
+	state.articles = nil
 
 	for len(above) > 0 {
 		chunk := above[:min(len(above), maxArticlesPerMessage)]
@@ -174,7 +189,7 @@ func (f *AboveAverageFilter) tryFilter(header inner.Header) error {
 func (f *AboveAverageFilter) client(clientID string) *clientState {
 	state, ok := f.clients[clientID]
 	if !ok {
-		state = &clientState{}
+		state = &clientState{stopwords: barrier.New(f.stopwordsAmount)}
 		f.clients[clientID] = state
 	}
 	return state

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"tp-distribuidos/common/barrier"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/protocol/inner"
 )
@@ -47,16 +48,15 @@ type job struct {
 // clientState sirve para la barrera por cliente, con concurrencia en descargas
 // por más que hayan llegado todos los EOFs pueden haber descargas en curso.
 type clientState struct {
-	header       inner.Header
-	inFlight     int  // descargas encoladas/en curso que todavia no terminaron
-	eofsReceived int  // EOFs de filter recibidos
-	done         bool // ya se emitio el EndOfResults(Q2) (tombstone)
+	header   inner.Header
+	inFlight int // descargas encoladas/en curso que todavia no terminaron
+	filters *barrier.Barrier
 }
 
 type ImageDownloader struct {
 	mom                   middleware.MultiRabbitMiddleware
-	idownloaderID         int
 	fetcher               *Fetcher
+	idownloaderID         int
 	filterAmount          int
 	workers               int
 	outputGatewayExchange string
@@ -79,8 +79,8 @@ func NewImageDownloader(config Config) (*ImageDownloader, error) {
 		return nil, errors.New("image downloader needs IDOWNLOADER_WORKERS >= 1")
 	}
 	downloader := &ImageDownloader{
-		idownloaderID:         config.IDownloaderID,
 		fetcher:               NewFetcher(config.UserAgent, time.Duration(config.HTTPTimeoutSeconds)*time.Second, config.MaxRetries, config.MaxDownloadMbps),
+		idownloaderID:         config.IDownloaderID,
 		filterAmount:          config.FilterAmount,
 		workers:               config.Workers,
 		outputGatewayExchange: config.OutputGatewayExchange,
@@ -166,14 +166,14 @@ func (downloader *ImageDownloader) callback(msg middleware.Message, ack func(), 
 		}
 		downloader.enqueueBiography(header, biography, ack) // el ack lo hace el worker
 	case inner.OpEndOfRecords:
-		header, _, err := inner.DecodeEndOfRecords(data)
+		header, sender, err := inner.DecodeEndOfRecords(data)
 		if err != nil {
 			slog.Error("Decodificando EOF", "err", err)
 			nack()
 			return
 		}
 		ack() // el EOF se ackea al toque, desacoplado de la barrera
-		downloader.onEndOfRecords(header)
+		downloader.onEndOfRecords(header, sender)
 	default:
 		slog.Error("Opcode inesperado", "op", op)
 		nack()
@@ -183,7 +183,13 @@ func (downloader *ImageDownloader) callback(msg middleware.Message, ack func(), 
 // enqueueBiography pone descarga en curso y la manda al channel.
 func (downloader *ImageDownloader) enqueueBiography(header inner.Header, biography inner.Biography, ack func()) {
 	downloader.mutex.Lock()
-	downloader.clientLocked(header).inFlight++
+	state := downloader.clientLocked(header)
+	if state.filters.Finished() {
+		downloader.mutex.Unlock()
+		ack() // el cliente ya cerro, biografia repetida de un filter que se cayo y volvio
+		return
+	}
+	state.inFlight++
 	downloader.mutex.Unlock()
 	downloader.jobs <- job{header: header, biography: biography, ack: ack}
 }
@@ -224,7 +230,7 @@ func (downloader *ImageDownloader) onBiographyDone(clientID string) {
 	downloader.mutex.Lock()
 	state := downloader.clients[clientID]
 	state.inFlight--
-	finished := downloader.barrierReachedLocked(clientID, state)
+	finished := downloader.barrierReachedLocked(state)
 	header := state.header
 	downloader.mutex.Unlock()
 	if finished {
@@ -232,12 +238,12 @@ func (downloader *ImageDownloader) onBiographyDone(clientID string) {
 	}
 }
 
-// onEndOfRecords suma un EOF de filter y chequea la barrera.
-func (downloader *ImageDownloader) onEndOfRecords(header inner.Header) {
+// onEndOfRecords marca el EOF de un filter y chequea la barrera.
+func (downloader *ImageDownloader) onEndOfRecords(header inner.Header, sender int) {
 	downloader.mutex.Lock()
 	state := downloader.clientLocked(header)
-	state.eofsReceived++
-	finished := downloader.barrierReachedLocked(header.ClientID, state)
+	state.filters.Add(sender)
+	finished := downloader.barrierReachedLocked(state)
 	downloader.mutex.Unlock()
 	if finished {
 		downloader.sendEndOfResults(header)
@@ -248,13 +254,11 @@ func (downloader *ImageDownloader) onEndOfRecords(header inner.Header) {
 // cuando llegaron todos los EOF Y no quedan descargas en curso. Se checkea tanto
 // en el momento que se termina de procesar una biografía y cuando llega un EOF siendo
 // que no sabemos cuándo se va a cumplir (race condition).
-func (downloader *ImageDownloader) barrierReachedLocked(clientID string, state *clientState) bool {
-	if state.done || state.eofsReceived < downloader.filterAmount || state.inFlight > 0 {
+func (downloader *ImageDownloader) barrierReachedLocked(state *clientState) bool {
+	if !state.filters.Complete() || state.inFlight > 0 {
 		return false
 	}
-	state.done = true
-	delete(downloader.clients, clientID)
-	return true
+	return state.filters.TryFinish()
 }
 
 func (downloader *ImageDownloader) sendEndOfResults(header inner.Header) {
@@ -269,7 +273,7 @@ func (downloader *ImageDownloader) sendEndOfResults(header inner.Header) {
 func (downloader *ImageDownloader) clientLocked(header inner.Header) *clientState {
 	state, ok := downloader.clients[header.ClientID]
 	if !ok {
-		state = &clientState{header: header}
+		state = &clientState{header: header, filters: barrier.New(downloader.filterAmount)}
 		downloader.clients[header.ClientID] = state
 	}
 	return state

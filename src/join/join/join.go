@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"tp-distribuidos/common/barrier"
 	"tp-distribuidos/common/batch"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/protocol/inner"
@@ -35,8 +36,8 @@ type languages struct {
 }
 
 type clientState struct {
-	words       map[string]languages
-	eofReceived int
+	words     map[string]languages
+	stopwords *barrier.Barrier
 }
 
 type Join struct {
@@ -137,11 +138,11 @@ func (j *Join) handleMessage(data []byte) error {
 		}
 		return nil
 	case inner.OpEndOfRecords:
-		header, _, err := inner.DecodeEndOfRecords(data)
+		header, sender, err := inner.DecodeEndOfRecords(data)
 		if err != nil {
 			return err
 		}
-		return j.handleEndOfRecords(header)
+		return j.handleEndOfRecords(header, sender)
 	default:
 		return inner.ErrUnexpectedOpcode
 	}
@@ -154,6 +155,9 @@ func (j *Join) handleLangWords(group inner.LangWordGroup) error {
 		return nil
 	}
 	state := j.client(header.ClientID)
+	if state.stopwords.Finished() {
+		return nil // el cliente ya cerro, palabras repetidas de un stopwords que se cayo y volvio
+	}
 
 	for _, word := range group.Words {
 		seen := state.words[word]
@@ -175,13 +179,16 @@ func (j *Join) publishQ3Result(header inner.Header, words []string) error {
 	return j.send(header.GatewayID, inner.EncodeQ3Result(header, inner.Q3Result{Words: words}))
 }
 
-func (j *Join) handleEndOfRecords(header inner.Header) error {
+func (j *Join) handleEndOfRecords(header inner.Header, sender int) error {
 	state := j.client(header.ClientID)
-	state.eofReceived++
-	if state.eofReceived < j.stopwordsAmount {
+	if state.stopwords.Finished() {
+		return nil // el cliente ya cerro, EOF repetido o tardio
+	}
+	state.stopwords.Add(sender)
+	if !state.stopwords.TryFinish() {
 		return nil // faltan replicas de stopwords por terminar
 	}
-	delete(j.clients, header.ClientID)
+	state.words = nil
 	// las palabras que quedaron en los batches tienen que llegar al gateway antes que el EOF
 	if err := j.batches.FlushAll(); err != nil {
 		return err
@@ -192,7 +199,7 @@ func (j *Join) handleEndOfRecords(header inner.Header) error {
 func (j *Join) client(clientID string) *clientState {
 	state, ok := j.clients[clientID]
 	if !ok {
-		state = &clientState{words: make(map[string]languages)}
+		state = &clientState{words: make(map[string]languages), stopwords: barrier.New(j.stopwordsAmount)}
 		j.clients[clientID] = state
 	}
 	return state

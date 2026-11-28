@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"tp-distribuidos/common/barrier"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/parquet_row"
 	"tp-distribuidos/common/protocol/inner"
@@ -44,7 +45,7 @@ type Config struct {
 type clientState struct {
 	counts         map[string]uint32    // palabra en cuantos abstracts aparece
 	partialAverage inner.PartialAverage // palabras y abstracts anteriores a 2021 (Q5)
-	eofReceived    int
+	stopwords      *barrier.Barrier     // barrera de cuenta de eofs
 }
 
 type Accumulator struct {
@@ -159,11 +160,11 @@ func (a *Accumulator) handleMessage(data []byte) error {
 		}
 		return nil
 	case inner.OpEndOfRecords:
-		header, _, err := inner.DecodeEndOfRecords(data)
+		header, sender, err := inner.DecodeEndOfRecords(data)
 		if err != nil {
 			return err
 		}
-		return a.handleEndOfRecords(header)
+		return a.handleEndOfRecords(header, sender)
 	default:
 		return inner.ErrUnexpectedOpcode
 	}
@@ -172,6 +173,9 @@ func (a *Accumulator) handleMessage(data []byte) error {
 // las palabras de un abstract ya vienen sin repetidos, asi que cada una suma un abstract
 func (a *Accumulator) handleWords(words inner.Words) {
 	state := a.client(words.Header.ClientID)
+	if state.stopwords.Finished() {
+		return // el cliente ya cerro, palabras repetidas de un stopwords que se cayo y volvio
+	}
 	for _, word := range words.Words {
 		state.counts[word]++
 	}
@@ -183,16 +187,20 @@ func (a *Accumulator) handleWords(words inner.Words) {
 	}
 }
 
-func (a *Accumulator) handleEndOfRecords(header inner.Header) error {
+func (a *Accumulator) handleEndOfRecords(header inner.Header, sender int) error {
 	state := a.client(header.ClientID)
-	state.eofReceived++
-	if state.eofReceived < a.stopwordsAmount {
+	if state.stopwords.Finished() {
+		return nil // el cliente ya cerro, EOF repetido o tardio
+	}
+	state.stopwords.Add(sender)
+	if !state.stopwords.TryFinish() {
 		return nil
 	}
-	delete(a.clients, header.ClientID)
 	slog.Info("End of words", "client", header.ClientID, "words", len(state.counts))
 
-	if err := a.sendCounts(header, state.counts); err != nil {
+	counts := state.counts
+	state.counts = nil // ya no hace falta, queda solo la barrera
+	if err := a.sendCounts(header, counts); err != nil {
 		return err
 	}
 
@@ -230,7 +238,7 @@ func (a *Accumulator) sendCounts(header inner.Header, counts map[string]uint32) 
 func (a *Accumulator) client(clientID string) *clientState {
 	state, ok := a.clients[clientID]
 	if !ok {
-		state = &clientState{counts: make(map[string]uint32)}
+		state = &clientState{counts: make(map[string]uint32), stopwords: barrier.New(a.stopwordsAmount)}
 		a.clients[clientID] = state
 	}
 	return state

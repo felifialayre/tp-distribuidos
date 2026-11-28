@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"tp-distribuidos/common/barrier"
 	"tp-distribuidos/common/batch"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/parquet_row"
@@ -65,7 +66,7 @@ type StopwordsFilter struct {
 	outputAboveAverageExchange string
 	outputAboveAverageKeys     []string
 
-	endsReceived map[string]int //por cliente
+	filterBarriers map[string]*barrier.Barrier
 }
 
 func NewStopwordsFilter(config Config) (*StopwordsFilter, error) {
@@ -84,7 +85,7 @@ func NewStopwordsFilter(config Config) (*StopwordsFilter, error) {
 		outputAboveAverageExchange: config.OutputAboveAverageExchange,
 		outputAboveAverageKeys:     keys(config.AboveAveragePrefix, config.AboveAverageAmount),
 
-		endsReceived: make(map[string]int),
+		filterBarriers: make(map[string]*barrier.Barrier),
 	}
 	mom, err := s.setUpRabbitCommunication(config)
 	if err != nil {
@@ -188,17 +189,20 @@ func (s *StopwordsFilter) handleMessage(data []byte) error {
 		}
 		return s.handleAbstract(header, abstract)
 	case inner.OpEndOfRecords:
-		header, _, err := inner.DecodeEndOfRecords(data)
+		header, sender, err := inner.DecodeEndOfRecords(data)
 		if err != nil {
 			return err
 		}
-		return s.handleEndOfRecords(header)
+		return s.handleEndOfRecords(header, sender)
 	default:
 		return inner.ErrUnexpectedOpcode
 	}
 }
 
 func (s *StopwordsFilter) handleAbstract(header inner.Header, abstract inner.Abstract) error {
+	if s.filterBarrier(header.ClientID).Finished() {
+		return nil // el cliente ya cerro, abstract repetido de un filter que se cayo y volvio
+	}
 	result := words(abstract.Text)
 	s.sendQ5(header, abstract, len(result))
 	s.sendQ4(header, abstract, result)
@@ -253,12 +257,15 @@ func (s *StopwordsFilter) publishLangWordGroups(routingKey string, groups []inne
 	return s.mom.Publish(s.outputJoinExchange, []string{routingKey}, middleware.Message{Body: string(body)})
 }
 
-func (s *StopwordsFilter) handleEndOfRecords(header inner.Header) error {
-	s.endsReceived[header.ClientID]++
-	if s.endsReceived[header.ClientID] < s.filterAmount {
+func (s *StopwordsFilter) handleEndOfRecords(header inner.Header, sender int) error {
+	filters := s.filterBarrier(header.ClientID)
+	if filters.Finished() {
+		return nil // el cliente ya cerro, EOF repetido o tardio
+	}
+	filters.Add(sender)
+	if !filters.TryFinish() {
 		return nil // faltan filters por terminar
 	}
-	delete(s.endsReceived, header.ClientID)
 	slog.Info("End of abstracts", "client", header.ClientID)
 
 	// lo que quedo en los batches tiene que llegar antes que el EOF
@@ -276,6 +283,16 @@ func (s *StopwordsFilter) handleEndOfRecords(header inner.Header) error {
 		return err
 	}
 	return s.mom.Publish(s.outputAboveAverageExchange, s.outputAboveAverageKeys, eof)
+}
+
+// filterBarrier devuelve la barrera de filters del cliente, si no existe la crea
+func (s *StopwordsFilter) filterBarrier(clientID string) *barrier.Barrier {
+	filters, ok := s.filterBarriers[clientID]
+	if !ok {
+		filters = barrier.New(s.filterAmount)
+		s.filterBarriers[clientID] = filters
+	}
+	return filters
 }
 
 func route(hashKey string, keys []string) string {
