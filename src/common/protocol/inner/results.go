@@ -108,26 +108,31 @@ func Q3WordSize(word string) int {
 	return 4 + len(word)
 }
 
-func EncodeQ3Result(h Header, res Q3Result) []byte {
-	msg := appendHeader(make([]byte, 0, headerSize(h)), OpQ3Result, h)
+func EncodeQ3Result(h Header, res Q3Result, sender int) []byte {
+	msg := appendHeader(make([]byte, 0, headerSize(h)+4), OpQ3Result, h)
+	msg = appendUint32(msg, uint32(sender))
 	return appendStrings(msg, res.Words)
 }
 
-func DecodeQ3Result(data []byte) (Header, Q3Result, error) {
+func DecodeQ3Result(data []byte) (Header, Q3Result, int, error) {
 	r := bytes.NewReader(data)
 
 	h, err := readHeader(r, OpQ3Result)
 	if err != nil {
-		return Header{}, Q3Result{}, err
+		return Header{}, Q3Result{}, 0, err
+	}
+	sender, err := readUint32(r)
+	if err != nil {
+		return Header{}, Q3Result{}, 0, err
 	}
 	words, err := readStrings(r)
 	if err != nil {
-		return Header{}, Q3Result{}, err
+		return Header{}, Q3Result{}, 0, err
 	}
 	if r.Len() != 0 {
-		return Header{}, Q3Result{}, io.ErrShortBuffer
+		return Header{}, Q3Result{}, 0, io.ErrShortBuffer
 	}
-	return h, Q3Result{Words: words}, nil
+	return h, Q3Result{Words: words}, int(sender), nil
 }
 
 func EncodeEndOfResults(h Header, q Query, sender int) []byte {

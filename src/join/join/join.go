@@ -248,7 +248,7 @@ func (j *Join) handleLangWords(group inner.LangWordGroup) []q3Word {
 }
 
 func (j *Join) publishQ3Result(header inner.Header, words []string) error {
-	return j.send(header.GatewayID, inner.EncodeQ3Result(header, inner.Q3Result{Words: words}))
+	return j.send(header.GatewayID, inner.EncodeQ3Result(header, inner.Q3Result{Words: words}, j.joinID))
 }
 
 // handleEndOfRecords devuelve true si con este EOF se completo el cliente

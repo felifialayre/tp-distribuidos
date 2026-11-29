@@ -31,6 +31,10 @@ type clientHandler struct {
 	barriers map[external.Query]*barrier.Barrier
 	// por consulta, los resultados ya escritos, por Seq de la fila
 	processedResults map[external.Query]*dedup.Set
+	// Q3 va aparte: las palabras de una fila se reparten entre las replicas del join, asi
+	// que varias emiten con el mismo Seq y hay que mirar (join, Seq). Si se mirara solo el
+	// Seq se descartarian palabras legitimas
+	processedQ3 map[int]*dedup.Set
 
 	// seq numera las filas de este cliente para que el pipeline pueda reconocer
 	// mensajes repetidos.
@@ -62,10 +66,11 @@ func newClientHandler(clientID, gatewayID string, conn net.Conn, mom middleware.
 		processedResults: map[external.Query]*dedup.Set{
 			external.Q1: dedup.New(),
 			external.Q2: dedup.New(),
-			external.Q3: dedup.New(),
 			external.Q4: dedup.New(),
 			external.Q5: dedup.New(),
 		},
+
+		processedQ3: make(map[int]*dedup.Set),
 
 		resultBatchSize: resultBatchSize,
 		batches:         make(map[external.Query]*external.ResultBuffer),
@@ -144,13 +149,31 @@ func (h *clientHandler) sendQ2Result(seq uint64, result inner.Q2Result) error {
 	return nil
 }
 
-func (h *clientHandler) sendQ3Result(words []string) error {
+// un join que se cayo antes de ackear vuelve a publicar sus palabras, y el Seq de la fila
+// que las completo mas el id del join permiten reconocerlas
+func (h *clientHandler) sendQ3Result(sender int, seq uint64, words []string) error {
+	processed := h.q3Processed(sender)
+	if processed.Seen(seq) {
+		slog.Info("Resultado duplicado descartado", "client", h.clientID, "query", external.Q3, "join", sender, "seq", seq, "palabras", len(words))
+		return nil
+	}
 	for _, word := range words {
 		if err := h.addResult(external.Q3, external.Q3Row(word)); err != nil {
 			return err
 		}
 	}
+	processed.Mark(seq)
 	return nil
+}
+
+// q3Processed devuelve los resultados ya escritos de esa replica del join, si no existe lo crea
+func (h *clientHandler) q3Processed(sender int) *dedup.Set {
+	processed, ok := h.processedQ3[sender]
+	if !ok {
+		processed = dedup.New()
+		h.processedQ3[sender] = processed
+	}
+	return processed
 }
 
 func (h *clientHandler) sendQ4Result(top []inner.WordCount) error {

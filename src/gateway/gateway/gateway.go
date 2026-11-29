@@ -210,12 +210,12 @@ func (g *Gateway) dispatchResult(data []byte) error {
 		})
 		return nil
 	case inner.OpQ3Result:
-		header, result, err := inner.DecodeQ3Result(data)
+		header, result, sender, err := inner.DecodeQ3Result(data)
 		if err != nil {
 			return err
 		}
 		g.sendToClient(header.ClientID, func(client *clientHandler) error {
-			return client.sendQ3Result(result.Words)
+			return client.sendQ3Result(sender, header.Seq, result.Words)
 		})
 		return nil
 	case inner.OpQ4Result:
