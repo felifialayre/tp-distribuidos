@@ -50,7 +50,7 @@ type job struct {
 type clientState struct {
 	header   inner.Header
 	inFlight int // descargas encoladas/en curso que todavia no terminaron
-	filters *barrier.Barrier
+	filters  *barrier.Barrier
 }
 
 type ImageDownloader struct {
@@ -185,6 +185,7 @@ func (downloader *ImageDownloader) enqueueBiography(header inner.Header, biograp
 	downloader.mutex.Lock()
 	state := downloader.clientLocked(header)
 	if state.filters.Finished() {
+		slog.Warn("Descartado por cliente cerrado", "client", header.ClientID, "tipo", "biography", "url", biography.URL)
 		downloader.mutex.Unlock()
 		ack() // el cliente ya cerro, biografia repetida de un filter que se cayo y volvio
 		return

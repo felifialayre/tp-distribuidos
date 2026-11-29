@@ -219,6 +219,7 @@ func (f *Filter) q345(header inner.Header, row inner.Record) error {
 }
 
 func (f *Filter) handleEndOfRecords(header inner.Header) error {
+	slog.Info("Reenviando EOF", "client", header.ClientID, "filter", f.filterID)
 	//manda EOF al gateway (flujo q1)
 	if err := f.send(header.GatewayID, inner.EncodeEndOfResults(header, inner.Q1, f.filterID)); err != nil {
 		return err

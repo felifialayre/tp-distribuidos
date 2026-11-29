@@ -156,6 +156,7 @@ func (j *Join) handleLangWords(group inner.LangWordGroup) error {
 	}
 	state := j.client(header.ClientID)
 	if state.stopwords.Finished() {
+		slog.Warn("Descartado por cliente cerrado", "client", group.Header.ClientID, "tipo", "langWords", "lang", group.Lang, "palabras", len(group.Words))
 		return nil // el cliente ya cerro, palabras repetidas de un stopwords que se cayo y volvio
 	}
 

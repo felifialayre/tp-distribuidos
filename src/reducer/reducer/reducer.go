@@ -147,6 +147,7 @@ func (r *Reducer) handleMessage(data []byte) error {
 func (r *Reducer) handleWordCounts(header inner.Header, counts []inner.WordCount) {
 	state := r.client(header.ClientID)
 	if state.accumulators.Finished() {
+		slog.Warn("Descartado por cliente cerrado", "client", header.ClientID, "tipo", "wordCounts", "conteos", len(counts))
 		return // el cliente ya cerro, conteos repetidos de un accumulator que se cayo y volvio
 	}
 	for _, wc := range counts {

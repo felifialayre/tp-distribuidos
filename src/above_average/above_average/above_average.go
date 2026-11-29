@@ -124,6 +124,7 @@ func (f *AboveAverageFilter) handleMessage(data []byte) error {
 		for _, a := range batch {
 			state := f.client(a.Header.ClientID)
 			if state.stopwords.Finished() {
+				slog.Warn("Descartado por cliente cerrado", "client", a.Header.ClientID, "tipo", "q5Article", "url", a.Article.URL)
 				continue // el cliente ya cerro, mensaje repetido/diferido
 			}
 			state.articles = append(state.articles, a.Article)

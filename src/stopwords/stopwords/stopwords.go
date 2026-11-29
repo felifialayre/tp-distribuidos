@@ -201,6 +201,7 @@ func (s *StopwordsFilter) handleMessage(data []byte) error {
 
 func (s *StopwordsFilter) handleAbstract(header inner.Header, abstract inner.Abstract) error {
 	if s.filterBarrier(header.ClientID).Finished() {
+		slog.Warn("Descartado por cliente cerrado", "client", header.ClientID, "tipo", "abstract", "url", abstract.URL)
 		return nil // el cliente ya cerro, abstract repetido de un filter que se cayo y volvio
 	}
 	result := words(abstract.Text)

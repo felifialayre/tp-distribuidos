@@ -127,6 +127,7 @@ func (s *Sorter) handleMessage(data []byte) error {
 func (s *Sorter) handleWordCounts(header inner.Header, counts []inner.WordCount) {
 	state := s.client(header.ClientID)
 	if state.reducers.Finished() {
+		slog.Warn("Descartado por cliente cerrado", "client", header.ClientID, "tipo", "wordCounts", "conteos", len(counts))
 		return // el cliente ya cerro, top repetido de un reducer que se cayo y volvio
 	}
 	for _, wc := range counts {

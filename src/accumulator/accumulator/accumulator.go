@@ -174,6 +174,7 @@ func (a *Accumulator) handleMessage(data []byte) error {
 func (a *Accumulator) handleWords(words inner.Words) {
 	state := a.client(words.Header.ClientID)
 	if state.stopwords.Finished() {
+		slog.Warn("Descartado por cliente cerrado", "client", words.Header.ClientID, "tipo", "words", "palabras", len(words.Words))
 		return // el cliente ya cerro, palabras repetidas de un stopwords que se cayo y volvio
 	}
 	for _, word := range words.Words {

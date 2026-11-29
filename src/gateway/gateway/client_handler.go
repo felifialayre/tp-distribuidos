@@ -141,6 +141,7 @@ func (h *clientHandler) sendQ5Result(articles []inner.Q5Article) error {
 // asi un batch no pasa el tamano salvo que una sola fila ya lo pase.
 func (h *clientHandler) addResult(query external.Query, fields []string) error {
 	if replicas, ok := h.barriers[query]; ok && replicas.Finished() {
+		slog.Warn("Descartado por cliente cerrado", "client", h.clientID, "tipo", "resultado", "query", query)
 		return nil // la consulta ya cerro, resultado repetido o tardio
 	}
 
