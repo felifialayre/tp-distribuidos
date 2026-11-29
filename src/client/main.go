@@ -7,46 +7,32 @@ import (
 	"net"
 	"os"
 	"os/signal"
-	"strconv"
 	"strings"
 	"syscall"
 
 	"tp-distribuidos/client/client"
+	"tp-distribuidos/common/envconfig"
 )
 
 const _DEFAULT_BATCH_SIZE = 100
 
 func loadConfig() (client.ClientConfig, error) {
-	gateways, err := parseGatewayAddresses(os.Getenv("GATEWAY_ADDRESSES"))
+	var env envconfig.Reader
+	addresses := env.String("GATEWAY_ADDRESSES")
+	config := client.ClientConfig{
+		InputDir:  env.String("INPUT_DIR"),
+		OutputDir: env.String("OUTPUT_DIR"),
+		BatchSize: env.IntOr("BATCH_SIZE", _DEFAULT_BATCH_SIZE),
+	}
+	if err := env.Err(); err != nil {
+		return config, err
+	}
+	gateways, err := parseGatewayAddresses(addresses)
 	if err != nil {
-		return client.ClientConfig{}, err
+		return config, err
 	}
-
-	inputDir := os.Getenv("INPUT_DIR")
-	if inputDir == "" {
-		return client.ClientConfig{}, errors.New("INPUT_DIR environment variable is required")
-	}
-
-	outputDir := os.Getenv("OUTPUT_DIR")
-	if outputDir == "" {
-		return client.ClientConfig{}, errors.New("OUTPUT_DIR environment variable is required")
-	}
-
-	batchSize := _DEFAULT_BATCH_SIZE
-	if value := os.Getenv("BATCH_SIZE"); value != "" {
-		n, err := strconv.Atoi(value)
-		if err != nil {
-			return client.ClientConfig{}, fmt.Errorf("BATCH_SIZE must be a number: %w", err)
-		}
-		batchSize = n
-	}
-
-	return client.ClientConfig{
-		GatewayAddresses: gateways,
-		InputDir:         inputDir,
-		OutputDir:        outputDir,
-		BatchSize:        batchSize,
-	}, nil
+	config.GatewayAddresses = gateways
+	return config, nil
 }
 
 func parseGatewayAddresses(value string) ([]string, error) {

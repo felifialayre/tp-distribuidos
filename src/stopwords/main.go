@@ -1,89 +1,43 @@
 package main
 
 import (
-	"errors"
 	"log/slog"
 	"os"
 	"os/signal"
-	"strconv"
 	"syscall"
 
+	"tp-distribuidos/common/envconfig"
 	"tp-distribuidos/common/healthcheck"
 	"tp-distribuidos/stopwords/stopwords"
 )
 
 func loadConfig() (stopwords.Config, error) {
-	inputFilterExchange := os.Getenv("INPUT_FILTER_EXCHANGE")
-	if inputFilterExchange == "" {
-		return stopwords.Config{}, errors.New("INPUT_FILTER_EXCHANGE environment variable is required")
+	var env envconfig.Reader
+	config := stopwords.Config{
+		InputFilterExchange: env.String("INPUT_FILTER_EXCHANGE"),
+		StopwordsPrefix:     env.String("STOPWORDS_PREFIX"),
+		StopwordsID:         env.Int("STOPWORDS_ID"),
+		FilterAmount:        env.Int("FILTER_AMOUNT"),
+		OutputJoinExchange:  env.String("OUTPUT_JOIN_EXCHANGE"),
+		JoinPrefix:          env.String("JOIN_PREFIX"),
+		JoinAmount:          env.Int("JOIN_AMOUNT"),
+
+		OutputAccumulatorExchange: env.String("OUTPUT_ACCUMULATOR_EXCHANGE"),
+		AccumulatorPrefix:         env.String("ACCUMULATOR_PREFIX"),
+		AccumulatorAmount:         env.Int("ACCUMULATOR_AMOUNT"),
+
+		OutputAboveAverageExchange: env.String("OUTPUT_ABOVE_AVERAGE_EXCHANGE"),
+		AboveAveragePrefix:         env.String("ABOVE_AVERAGE_PREFIX"),
+		AboveAverageAmount:         env.Int("ABOVE_AVERAGE_AMOUNT"),
+
+		BatchBytes: env.Int("BATCH_BYTES"),
+
+		MomHost: env.String("MOM_HOST"),
+		MomPort: env.Int("MOM_PORT"),
+
+		WalPath: env.String("WAL_PATH"),
 	}
-
-	stopwordsPrefix := os.Getenv("STOPWORDS_PREFIX")
-	if stopwordsPrefix == "" {
-		return stopwords.Config{}, errors.New("STOPWORDS_PREFIX environment variable is required")
-	}
-
-	stopwordsID, err := strconv.Atoi(os.Getenv("STOPWORDS_ID"))
-	if err != nil {
-		return stopwords.Config{}, errors.New("STOPWORDS_ID environment variable is required and must be a number")
-	}
-
-	filterAmount, err := strconv.Atoi(os.Getenv("FILTER_AMOUNT"))
-	if err != nil {
-		return stopwords.Config{}, errors.New("FILTER_AMOUNT environment variable is required and must be a number")
-	}
-
-	joinAmount, _ := strconv.Atoi(os.Getenv("JOIN_AMOUNT"))
-
-	batchBytes, err := strconv.Atoi(os.Getenv("BATCH_BYTES"))
-	if err != nil {
-		return stopwords.Config{}, errors.New("BATCH_BYTES environment variable is required and must be a number")
-	}
-
-	accumulatorAmount, err := strconv.Atoi(os.Getenv("ACCUMULATOR_AMOUNT"))
-	if err != nil {
-		return stopwords.Config{}, errors.New("ACCUMULATOR_AMOUNT environment variable is required and must be a number")
-	}
-
-	aboveAverageAmount, err := strconv.Atoi(os.Getenv("ABOVE_AVERAGE_AMOUNT"))
-	if err != nil {
-		return stopwords.Config{}, errors.New("ABOVE_AVERAGE_AMOUNT environment variable is required and must be a number")
-	}
-
-	momHost := os.Getenv("MOM_HOST")
-	if momHost == "" {
-		return stopwords.Config{}, errors.New("MOM_HOST environment variable is required")
-	}
-
-	momPort, err := strconv.Atoi(os.Getenv("MOM_PORT"))
-	if err != nil {
-		return stopwords.Config{}, errors.New("MOM_PORT environment variable is required and must be a number")
-	}
-
-	return stopwords.Config{
-		InputFilterExchange: inputFilterExchange,
-		StopwordsPrefix:     stopwordsPrefix,
-		StopwordsID:         stopwordsID,
-		FilterAmount:        filterAmount,
-		OutputJoinExchange:  os.Getenv("OUTPUT_JOIN_EXCHANGE"),
-		JoinPrefix:          os.Getenv("JOIN_PREFIX"),
-		JoinAmount:          joinAmount,
-
-		OutputAccumulatorExchange: os.Getenv("OUTPUT_ACCUMULATOR_EXCHANGE"),
-		AccumulatorPrefix:         os.Getenv("ACCUMULATOR_PREFIX"),
-		AccumulatorAmount:         accumulatorAmount,
-
-		OutputAboveAverageExchange: os.Getenv("OUTPUT_ABOVE_AVERAGE_EXCHANGE"),
-		AboveAveragePrefix:         os.Getenv("ABOVE_AVERAGE_PREFIX"),
-		AboveAverageAmount:         aboveAverageAmount,
-
-		BatchBytes: batchBytes,
-
-		MomHost: momHost,
-		MomPort: momPort,
-
-		WalPath: os.Getenv("WAL_PATH"),
-	}, nil
+	return config, env.Err()
 }
 
 func run() int {

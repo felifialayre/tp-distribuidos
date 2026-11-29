@@ -1,66 +1,33 @@
 package main
 
 import (
-	"errors"
 	"log/slog"
 	"os"
 	"os/signal"
-	"strconv"
 	"syscall"
 
+	"tp-distribuidos/common/envconfig"
 	"tp-distribuidos/common/healthcheck"
 	"tp-distribuidos/filter/filter"
 )
 
 func loadConfig() (filter.FilterConfig, error) {
-	inputGatewayExchange := os.Getenv("INPUT_GATEWAY_EXCHANGE")
-	if inputGatewayExchange == "" {
-		return filter.FilterConfig{}, errors.New("INPUT_GATEWAY_EXCHANGE environment variable is required")
+	var env envconfig.Reader
+	config := filter.FilterConfig{
+		InputGatewayExchange:      env.String("INPUT_GATEWAY_EXCHANGE"),
+		FilterPrefix:              env.String("FILTER_PREFIX"),
+		FilterID:                  env.Int("FILTER_ID"),
+		OutputStopwordsExchange:   env.String("OUTPUT_STOPWORDS_EXCHANGE"),
+		StopwordsPrefix:           env.String("STOPWORDS_PREFIX"),
+		StopwordsAmount:           env.Int("STOPWORDS_AMOUNT"),
+		OutputIDownloaderExchange: env.String("OUTPUT_IDOWNLOADER_EXCHANGE"),
+		Q2Prefix:                  env.String("IDOWNLOADER_PREFIX"),
+		Q2Amount:                  env.Int("IDOWNLOADER_AMOUNT"),
+		OutputGatewayExchange:     env.String("OUTPUT_GATEWAY_EXCHANGE"),
+		MomHost:                   env.String("MOM_HOST"),
+		MomPort:                   env.Int("MOM_PORT"),
 	}
-
-	filterPrefix := os.Getenv("FILTER_PREFIX")
-	if filterPrefix == "" {
-		return filter.FilterConfig{}, errors.New("FILTER_PREFIX environment variable is required")
-	}
-
-	filterID, err := strconv.Atoi(os.Getenv("FILTER_ID"))
-	if err != nil {
-		return filter.FilterConfig{}, errors.New("FILTER_ID environment variable is required and must be a number")
-	}
-
-	outputGatewayExchange := os.Getenv("OUTPUT_GATEWAY_EXCHANGE")
-	if outputGatewayExchange == "" {
-		return filter.FilterConfig{}, errors.New("OUTPUT_GATEWAY_EXCHANGE environment variable is required")
-	}
-
-	// solo los usa el tipo de filter que corresponda; NewFilter valida que esten
-	stopwordsAmount, _ := strconv.Atoi(os.Getenv("STOPWORDS_AMOUNT"))
-	q2Amount, _ := strconv.Atoi(os.Getenv("IDOWNLOADER_AMOUNT"))
-
-	momHost := os.Getenv("MOM_HOST")
-	if momHost == "" {
-		return filter.FilterConfig{}, errors.New("MOM_HOST environment variable is required")
-	}
-
-	momPort, err := strconv.Atoi(os.Getenv("MOM_PORT"))
-	if err != nil {
-		return filter.FilterConfig{}, errors.New("MOM_PORT environment variable is required and must be a number")
-	}
-
-	return filter.FilterConfig{
-		InputGatewayExchange:      inputGatewayExchange,
-		FilterPrefix:              filterPrefix,
-		FilterID:                  filterID,
-		OutputStopwordsExchange:   os.Getenv("OUTPUT_STOPWORDS_EXCHANGE"),
-		StopwordsPrefix:           os.Getenv("STOPWORDS_PREFIX"),
-		StopwordsAmount:           stopwordsAmount,
-		OutputIDownloaderExchange: os.Getenv("OUTPUT_IDOWNLOADER_EXCHANGE"),
-		Q2Prefix:                  os.Getenv("IDOWNLOADER_PREFIX"),
-		Q2Amount:                  q2Amount,
-		OutputGatewayExchange:     outputGatewayExchange,
-		MomHost:                   momHost,
-		MomPort:                   momPort,
-	}, nil
+	return config, env.Err()
 }
 
 func run() int {
