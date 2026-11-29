@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"tp-distribuidos/common/barrier"
+	"tp-distribuidos/common/dedup"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/parquet_row"
 	"tp-distribuidos/common/persistence"
@@ -50,6 +51,7 @@ type clientState struct {
 	counts         map[string]uint32    // palabra en cuantos abstracts aparece
 	partialAverage inner.PartialAverage // palabras y abstracts anteriores a 2021 (Q5)
 	stopwords      *barrier.Barrier     // barrera de cuenta de eofs
+	processed      *dedup.Set           // los abstracts ya contados
 }
 
 type Accumulator struct {
@@ -235,6 +237,10 @@ func (a *Accumulator) handleWords(words inner.Words) {
 		slog.Warn("Descartado por cliente cerrado", "client", words.Header.ClientID, "tipo", "words", "palabras", len(words.Words))
 		return // el cliente ya cerro, palabras repetidas de un stopwords que se cayo y volvio
 	}
+	if state.processed.Seen(words.Header.Seq) {
+		slog.Info("Palabras duplicadas descartadas", "client", words.Header.ClientID, "seq", words.Header.Seq, "palabras", len(words.Words))
+		return
+	}
 	for _, word := range words.Words {
 		state.counts[word]++
 	}
@@ -244,6 +250,7 @@ func (a *Accumulator) handleWords(words inner.Words) {
 		state.partialAverage.Words += uint64(len(words.Words))
 		state.partialAverage.Abstracts++
 	}
+	state.processed.Mark(words.Header.Seq)
 }
 
 // handleEndOfRecords devuelve los conteos, el EOF para los reducers y el parcial para el join average
@@ -261,6 +268,8 @@ func (a *Accumulator) handleEndOfRecords(header inner.Header, sender int) []outp
 
 	counts := state.counts
 	state.counts = nil // ya no hace falta, queda solo la barrera
+	// ya no llega nada mas de este cliente: el guard de handleWords descarta lo tardio
+	state.processed = nil
 	outputs := a.countsOutputs(header, counts)
 	outputs = append(outputs, output{exchange: a.outputExchange, keys: a.reducerKeys, body: inner.EncodeEndOfRecords(header, a.accumulatorID)})
 
@@ -300,7 +309,7 @@ func (a *Accumulator) countsOutputs(header inner.Header, counts map[string]uint3
 func (a *Accumulator) client(clientID string) *clientState {
 	state, ok := a.clients[clientID]
 	if !ok {
-		state = &clientState{counts: make(map[string]uint32), stopwords: barrier.New(a.stopwordsAmount)}
+		state = &clientState{counts: make(map[string]uint32), stopwords: barrier.New(a.stopwordsAmount), processed: dedup.New()}
 		a.clients[clientID] = state
 	}
 	return state

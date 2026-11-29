@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"tp-distribuidos/common/barrier"
+	"tp-distribuidos/common/dedup"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/persistence"
 	"tp-distribuidos/common/protocol/inner"
@@ -38,6 +39,7 @@ type clientState struct {
 	articles  []inner.Q5Article // por ahora en memoria
 	average   *inner.Average    // nil hasta que llega del join average
 	stopwords *barrier.Barrier
+	processed *dedup.Set // los articulos ya guardados.
 }
 
 type AboveAverageFilter struct {
@@ -183,7 +185,12 @@ func (f *AboveAverageFilter) apply(data []byte) ([]output, error) {
 				slog.Warn("Descartado por cliente cerrado", "client", a.Header.ClientID, "tipo", "q5Article", "url", a.Article.URL)
 				continue // el cliente ya cerro, mensaje repetido/diferido
 			}
+			if state.processed.Seen(a.Header.Seq) {
+				slog.Info("Articulo duplicado descartado", "client", a.Header.ClientID, "seq", a.Header.Seq, "url", a.Article.URL)
+				continue
+			}
 			state.articles = append(state.articles, a.Article)
+			state.processed.Mark(a.Header.Seq)
 		}
 		return nil, nil
 	case inner.OpEndOfRecords:
@@ -232,6 +239,8 @@ func (f *AboveAverageFilter) tryFilter(header inner.Header) []output {
 	}
 	slog.Info("Q5 filtered", "client", header.ClientID, "articles", len(state.articles), "above", len(above))
 	state.articles = nil
+	// ya no llega nada mas de este cliente
+	state.processed = nil
 
 	var outputs []output
 	for len(above) > 0 {
@@ -245,7 +254,7 @@ func (f *AboveAverageFilter) tryFilter(header inner.Header) []output {
 func (f *AboveAverageFilter) client(clientID string) *clientState {
 	state, ok := f.clients[clientID]
 	if !ok {
-		state = &clientState{stopwords: barrier.New(f.stopwordsAmount)}
+		state = &clientState{stopwords: barrier.New(f.stopwordsAmount), processed: dedup.New()}
 		f.clients[clientID] = state
 	}
 	return state

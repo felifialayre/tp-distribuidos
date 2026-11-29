@@ -131,8 +131,17 @@ func (h *clientHandler) sendQ1Result(seq uint64, url, dateModified string) error
 	return nil
 }
 
-func (h *clientHandler) sendQ2Result(result inner.Q2Result) error {
-	return h.addResult(external.Q2, external.Q2Row(result.Name, result.URL, result.ImageBytes))
+func (h *clientHandler) sendQ2Result(seq uint64, result inner.Q2Result) error {
+	processed := h.processedResults[external.Q2]
+	if processed.Seen(seq) {
+		slog.Info("Resultado duplicado descartado", "client", h.clientID, "query", external.Q2, "seq", seq, "url", result.URL)
+		return nil
+	}
+	if err := h.addResult(external.Q2, external.Q2Row(result.Name, result.URL, result.ImageBytes)); err != nil {
+		return err
+	}
+	processed.Mark(seq)
+	return nil
 }
 
 func (h *clientHandler) sendQ3Result(words []string) error {

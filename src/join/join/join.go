@@ -7,6 +7,7 @@ import (
 
 	"tp-distribuidos/common/barrier"
 	"tp-distribuidos/common/batch"
+	"tp-distribuidos/common/dedup"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/persistence"
 	"tp-distribuidos/common/protocol/inner"
@@ -41,6 +42,7 @@ type languages struct {
 type clientState struct {
 	words     map[string]languages
 	stopwords *barrier.Barrier
+	processed *dedup.Set
 }
 
 // una palabra que ya aparecio en ingles y en frances, lista para mandar al gateway
@@ -222,6 +224,10 @@ func (j *Join) handleLangWords(group inner.LangWordGroup) []q3Word {
 		slog.Warn("Descartado por cliente cerrado", "client", group.Header.ClientID, "tipo", "langWords", "lang", group.Lang, "palabras", len(group.Words))
 		return nil // el cliente ya cerro, palabras repetidas de un stopwords que se cayo y volvio
 	}
+	if state.processed.Seen(header.Seq) {
+		slog.Info("Grupo de palabras duplicado descartado", "client", header.ClientID, "seq", header.Seq, "lang", group.Lang, "palabras", len(group.Words))
+		return nil
+	}
 
 	var ready []q3Word
 	for _, word := range group.Words {
@@ -237,6 +243,7 @@ func (j *Join) handleLangWords(group inner.LangWordGroup) []q3Word {
 		}
 		state.words[word] = seen
 	}
+	state.processed.Mark(header.Seq)
 	return ready
 }
 
@@ -255,13 +262,15 @@ func (j *Join) handleEndOfRecords(header inner.Header, sender int) bool {
 		return false // faltan replicas de stopwords por terminar
 	}
 	state.words = nil
+	// ya no llega nada mas de este cliente
+	state.processed = nil
 	return true
 }
 
 func (j *Join) client(clientID string) *clientState {
 	state, ok := j.clients[clientID]
 	if !ok {
-		state = &clientState{words: make(map[string]languages), stopwords: barrier.New(j.stopwordsAmount)}
+		state = &clientState{words: make(map[string]languages), stopwords: barrier.New(j.stopwordsAmount), processed: dedup.New()}
 		j.clients[clientID] = state
 	}
 	return state

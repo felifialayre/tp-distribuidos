@@ -206,7 +206,7 @@ func (g *Gateway) dispatchResult(data []byte) error {
 			return err
 		}
 		g.sendToClient(header.ClientID, func(client *clientHandler) error {
-			return client.sendQ2Result(result)
+			return client.sendQ2Result(header.Seq, result)
 		})
 		return nil
 	case inner.OpQ3Result:
