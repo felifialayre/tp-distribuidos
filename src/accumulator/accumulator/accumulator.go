@@ -86,15 +86,11 @@ func NewAccumulator(config Config) (*Accumulator, error) {
 		clients:             make(map[string]*clientState),
 	}
 	// en el restore se aplica al estado y la salida se tira: ya se publico antes de loggear
-	wal, err := persistence.OpenWAL(config.WalPath)
-	if err != nil {
-		return nil, err
-	}
-	if err := wal.Restore(func(data []byte) error {
+	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
 		_, err := a.apply(data)
 		return err
-	}); err != nil {
-		wal.Close()
+	})
+	if err != nil {
 		return nil, err
 	}
 	a.wal = wal

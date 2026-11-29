@@ -43,6 +43,20 @@ func OpenWAL(path string) (*WAL, error) {
 	return &WAL{file: file}, nil
 }
 
+// OpenAndRestore abre el wal y reaplica sus entradas con apply. Es lo que hace cada nodo al arrancar,
+// antes de consumir. Si falla el restore cierra el archivo
+func OpenAndRestore(path string, apply func([]byte) error) (*WAL, error) {
+	wal, err := OpenWAL(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := wal.Restore(apply); err != nil {
+		wal.Close()
+		return nil, err
+	}
+	return wal, nil
+}
+
 // Restore lee todas las entradas desde el principio y le pasa cada una a apply, que la aplica al estado en memoria
 // Se llama una vez al arrancar, antes del primer Append.
 // Si la ultima entrada quedo cortada o con basura, corta el archivo ahi

@@ -67,15 +67,11 @@ func NewReducer(config Config) (*Reducer, error) {
 		clients:           make(map[string]*clientState),
 	}
 	// en el restore se aplica al estado y la salida se tira: ya se publico antes de loggear
-	wal, err := persistence.OpenWAL(config.WalPath)
-	if err != nil {
-		return nil, err
-	}
-	if err := wal.Restore(func(data []byte) error {
+	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
 		_, err := r.apply(data)
 		return err
-	}); err != nil {
-		wal.Close()
+	})
+	if err != nil {
 		return nil, err
 	}
 	r.wal = wal

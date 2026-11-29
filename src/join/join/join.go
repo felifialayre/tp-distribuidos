@@ -88,16 +88,12 @@ func NewJoin(config Config) (*Join, error) {
 		outputGatewayExchange: config.OutputGatewayExchange,
 		clients:               make(map[string]*clientState),
 	}
-	wal, err := persistence.OpenWAL(config.WalPath)
-	if err != nil {
-		return nil, err
-	}
 	// en el restore se aplica al estado y la salida se tira: ya se publico antes de loggear
-	if err := wal.Restore(func(data []byte) error {
+	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
 		_, err := j.apply(data)
 		return err
-	}); err != nil {
-		wal.Close()
+	})
+	if err != nil {
 		return nil, err
 	}
 	j.wal = wal

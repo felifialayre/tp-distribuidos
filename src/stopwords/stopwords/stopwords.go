@@ -93,15 +93,11 @@ func NewStopwordsFilter(config Config) (*StopwordsFilter, error) {
 		filterBarriers: make(map[string]*barrier.Barrier),
 	}
 	// el unico estado son las barreras, en el wal solo hay EOFs: se aplican y la salida se tira, ya se publico
-	wal, err := persistence.OpenWAL(config.WalPath)
-	if err != nil {
-		return nil, err
-	}
-	if err := wal.Restore(func(data []byte) error {
+	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
 		_, err := s.apply(data)
 		return err
-	}); err != nil {
-		wal.Close()
+	})
+	if err != nil {
 		return nil, err
 	}
 	s.wal = wal

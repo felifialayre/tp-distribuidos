@@ -61,15 +61,11 @@ func NewJoinAverage(config Config) (*JoinAverage, error) {
 		clients:           make(map[string]*clientState),
 	}
 	// el estado se reconstruye antes de consumir: se reaplican los mensajes del wal sin publicar nada
-	wal, err := persistence.OpenWAL(config.WalPath)
-	if err != nil {
-		return nil, err
-	}
-	if err := wal.Restore(func(data []byte) error {
+	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
 		_, err := j.apply(data)
 		return err
-	}); err != nil {
-		wal.Close()
+	})
+	if err != nil {
 		return nil, err
 	}
 	j.wal = wal
