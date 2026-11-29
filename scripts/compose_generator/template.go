@@ -240,24 +240,31 @@ services:
       rabbitmq:
         condition: service_healthy
 {{end -}}
-{{with .}}
-  monitor_0:
-    container_name: monitor_0
+{{range $i := seq .Monitor}}
+  monitor_{{$i}}:
+    container_name: monitor_{{$i}}
     build:
       context: ./src
       dockerfile: monitor/Dockerfile
     environment:
-      MONITORED_NODES: {{join (monitoredNodes .) ","}}
+      MONITORED_NODES: {{join (monitoredBy $ $i) ","}}
       HEALTHCHECK_INTERVAL_MS: "1000"
       HEALTHCHECK_TIMEOUT_MS: "500"
       HEALTHCHECK_MAX_MISSES: "3"
       RESTART_GRACE_MS: "5000"
+      # bully: el monitor con id mas alto de los vivos es el lider y el unico que relanza nodos
+      MONITOR_ID: "{{$i}}"
+      MONITOR_PEERS: "{{monitorPeers $ $i}}"
+      ELECTION_PORT: "9001"
+      ELECTION_TIMEOUT_MS: "1500"
+      COORDINATOR_TIMEOUT_MS: "3000"
     volumes:
       # con el socket de docker el monitor puede relanzar contenedores (docker-in-docker)
       - /var/run/docker.sock:/var/run/docker.sock
     # depende de todos los nodos asi compose lo frena primero en el down y no relanza lo que se esta bajando
+    # (de los otros monitores no: serian dependencias circulares)
     depends_on:
-{{- range $node := monitoredNodes .}}
+{{- range $node := monitoredNodes $}}
       - {{$node}}
 {{- end}}
 {{end -}}

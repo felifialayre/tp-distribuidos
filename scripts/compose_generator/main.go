@@ -29,6 +29,7 @@ type Nodes struct {
 	Sorter          int
 	JoinAverage     int
 	AboveAverage    int
+	Monitor         int
 }
 
 // fields relaciona cada clave de nodes.yaml con su campo
@@ -45,6 +46,7 @@ func (n *Nodes) fields() map[string]*int {
 		"sorter":           &n.Sorter,
 		"join_average":     &n.JoinAverage,
 		"above_average":    &n.AboveAverage,
+		"monitor":          &n.Monitor,
 	}
 }
 
@@ -98,7 +100,8 @@ func seq(n int) []int {
 	return list
 }
 
-// nodos que vigila el monitor: todos menos rabbitmq (se asume confiable) y los clientes
+// nodos del sistema que vigila el monitor lider: todos menos rabbitmq (se asume confiable), los clientes
+// y los monitores (esos van aparte, ver monitoredBy)
 func monitoredNodes(n Nodes) []string {
 	replicas := []struct {
 		name   string
@@ -122,6 +125,29 @@ func monitoredNodes(n Nodes) []string {
 		}
 	}
 	return nodes
+}
+
+// lo que vigila el monitor self cuando es lider: los nodos del sistema y los OTROS monitores
+// (si un monitor muere, el lider lo relanza)
+func monitoredBy(n Nodes, self int) []string {
+	nodes := monitoredNodes(n)
+	for i := range n.Monitor {
+		if i != self {
+			nodes = append(nodes, fmt.Sprintf("monitor_%d", i))
+		}
+	}
+	return nodes
+}
+
+// los otros monitores como "id:host" separados por coma, para la eleccion del bully
+func monitorPeers(n Nodes, self int) string {
+	var peers []string
+	for i := range n.Monitor {
+		if i != self {
+			peers = append(peers, fmt.Sprintf("%d:monitor_%d", i, i))
+		}
+	}
+	return strings.Join(peers, ",")
 }
 
 // los clientes eligen un gateway al azar de esta lista
@@ -157,6 +183,8 @@ func run() int {
 		"seq":              seq,
 		"gatewayAddresses": gatewayAddresses,
 		"monitoredNodes":   monitoredNodes,
+		"monitoredBy":      monitoredBy,
+		"monitorPeers":     monitorPeers,
 		"join":             strings.Join,
 	}).Parse(composeTemplate))
 

@@ -16,37 +16,47 @@ type MonitorConfig struct {
 	RestartGrace time.Duration // despues de relanzar se espera esto antes de volver a pingear (lo que tarda en arrancar)
 }
 
+// Monitor vigila y relanza los nodos, pero solo mientras es el lider (ver Bully):
+// StartWatching se llama al ganar el liderazgo y StopWatching al perderlo
 type Monitor struct {
 	config MonitorConfig
-	done   chan struct{}
-	wg     sync.WaitGroup
+	mutex  sync.Mutex
+	stop   chan struct{} // se cierra para frenar al lider actual, nil si no esta vigilando
 }
 
 func NewMonitor(config MonitorConfig) *Monitor {
-	return &Monitor{
-		config: config,
-		done:   make(chan struct{}),
-	}
+	return &Monitor{config: config}
 }
 
-// Run vigila cada nodo en su propia goroutine
-func (m *Monitor) Run() {
+// StartWatching vigila cada nodo en su propia goroutine. Si ya estaba vigilando no hace nada
+func (m *Monitor) StartWatching() {
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
+	if m.stop != nil {
+		return
+	}
+	m.stop = make(chan struct{})
 	slog.Info("Monitoring nodes", "nodes", m.config.Nodes)
 	for _, node := range m.config.Nodes {
-		m.wg.Add(1)
-		go m.watch(node)
+		go m.watch(node, m.stop)
 	}
-	m.wg.Wait()
 }
 
-func (m *Monitor) Shutdown() {
-	close(m.done)
+// StopWatching frena a todas las goroutines de vigilancia. Si no estaba vigilando no hace nada
+func (m *Monitor) StopWatching() {
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
+	if m.stop == nil {
+		return
+	}
+	slog.Info("Stopped monitoring nodes")
+	close(m.stop)
+	m.stop = nil
 }
 
-func (m *Monitor) watch(node string) {
-	defer m.wg.Done()
+func (m *Monitor) watch(node string, stop <-chan struct{}) {
 	misses := 0
-	for m.wait(m.config.Interval) {
+	for wait(m.config.Interval, stop) {
 		if err := healthcheck.Ping(node, m.config.Timeout); err == nil {
 			misses = 0
 			continue
@@ -63,16 +73,16 @@ func (m *Monitor) watch(node string) {
 		}
 		slog.Info("Node restarted", "node", node)
 		misses = 0
-		if !m.wait(m.config.RestartGrace) {
+		if !wait(m.config.RestartGrace, stop) {
 			return
 		}
 	}
 }
 
-// wait espera d o hasta Shutdown, devuelve false si hay que cortar
-func (m *Monitor) wait(d time.Duration) bool {
+// wait espera d o hasta que stop se cierre, devuelve false si hay que cortar
+func wait(d time.Duration, stop <-chan struct{}) bool {
 	select {
-	case <-m.done:
+	case <-stop:
 		return false
 	case <-time.After(d):
 		return true

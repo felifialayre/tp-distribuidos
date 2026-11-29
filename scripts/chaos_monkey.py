@@ -12,7 +12,6 @@ import random
 import subprocess
 import time
 
-# el monitor tampoco por ahora: hay uno solo y si muere nadie relanza nada (cuando haya replicas + bully se saca)
 EXCLUDED = ('rabbitmq', 'client_', 'monitor')
 
 
