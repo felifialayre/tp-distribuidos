@@ -6,6 +6,9 @@
 #   python3 scripts/chaos_monkey.py --interval 5         mata uno cada 5s
 #   python3 scripts/chaos_monkey.py --only stopwords     solo mata stopwords_*
 #   python3 scripts/chaos_monkey.py --count 2            mata 2 a la vez
+#   python3 scripts/chaos_monkey.py --exclude gateway    no mata gateway_*
+#
+#   python3 scripts/chaos_monkey.py --exclude image_downloader,gateway --count 2 --interval 5 (por ahora)
 
 import argparse
 import random
@@ -31,11 +34,15 @@ def main():
     parser.add_argument('--interval', type=float, default=10, help='segundos entre cada ataque')
     parser.add_argument('--only', default='', help='solo mata servicios que empiecen con esto (ej. stopwords)')
     parser.add_argument('--count', type=int, default=1, help='cuantos mata en cada ataque')
+    parser.add_argument('--exclude', default='', help='no mata los que empiecen con esto (lista separada por comas)')
     args = parser.parse_args()
+
+    excluded = tuple(prefix for prefix in args.exclude.split(',') if prefix)
 
     while True:
         time.sleep(args.interval)
-        candidates = [s for s in running_services() if s.startswith(args.only)]
+        candidates = [s for s in running_services()
+                      if s.startswith(args.only) and not (excluded and s.startswith(excluded))]
         if not candidates:
             print('no hay nada para matar')
             continue
