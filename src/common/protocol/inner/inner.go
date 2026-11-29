@@ -33,12 +33,16 @@ var ErrUnexpectedOpcode = errors.New("inner: unexpected opcode")
 type Header struct {
 	ClientID  string
 	GatewayID string
+	// Seq es el numero de la fila del cliente que origino el mensaje. Lo asigna el
+	// clientHandler del gateway una sola vez.
+	Seq uint64
 }
 
 // Formato mensajes:
 //		uint8 opcode
 //		uint32 largo + ClientID
 //		uint32 largo +  GatewayID
+//		uint64 Seq
 //		body (encode/decode)
 
 func ReadOpcode(data []byte) (Opcode, error) {
@@ -49,13 +53,14 @@ func ReadOpcode(data []byte) (Opcode, error) {
 }
 
 func headerSize(h Header) int {
-	return 1 + 2*4 + len(h.ClientID) + len(h.GatewayID)
+	return 1 + 2*4 + len(h.ClientID) + len(h.GatewayID) + 8
 }
 
 func appendHeader(buf []byte, op Opcode, h Header) []byte {
 	buf = append(buf, byte(op))
 	buf = appendString(buf, h.ClientID)
-	return appendString(buf, h.GatewayID)
+	buf = appendString(buf, h.GatewayID)
+	return appendUint64(buf, h.Seq)
 }
 
 // readHeader lee el opcode y verifica que sea el esperado antes de leer el Header
@@ -76,7 +81,11 @@ func readHeader(r *bytes.Reader, expected Opcode) (Header, error) {
 	if err != nil {
 		return Header{}, err
 	}
-	return Header{ClientID: clientID, GatewayID: gatewayID}, nil
+	seq, err := readUint64(r)
+	if err != nil {
+		return Header{}, err
+	}
+	return Header{ClientID: clientID, GatewayID: gatewayID, Seq: seq}, nil
 }
 
 // Lo usan todos los nodos para propagar el fin hacia adelante

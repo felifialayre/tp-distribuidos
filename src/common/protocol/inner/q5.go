@@ -24,13 +24,14 @@ type ClientQ5Article struct {
 //
 //	uint8 opcode
 //	uint32 cantidad de articulos
-//	por articulo: ClientID, GatewayID, URL, uint32 Count
+//	por articulo: ClientID, GatewayID, uint64 Seq, URL, uint32 Count
 func EncodeQ5Articles(batch []ClientQ5Article) []byte {
 	msg := append(make([]byte, 0, 5), byte(OpQ5Articles))
 	msg = appendUint32(msg, uint32(len(batch)))
 	for _, a := range batch {
 		msg = appendString(msg, a.Header.ClientID)
 		msg = appendString(msg, a.Header.GatewayID)
+		msg = appendUint64(msg, a.Header.Seq)
 		msg = appendString(msg, a.Article.URL)
 		msg = appendUint32(msg, a.Article.Count)
 	}
@@ -39,7 +40,7 @@ func EncodeQ5Articles(batch []ClientQ5Article) []byte {
 
 // ClientQ5ArticleSize es lo que ocupa un articulo encodeado, sirve para cortar los batches por tamano
 func ClientQ5ArticleSize(a ClientQ5Article) int {
-	return 4*4 + len(a.Header.ClientID) + len(a.Header.GatewayID) + len(a.Article.URL)
+	return 4*4 + 8 + len(a.Header.ClientID) + len(a.Header.GatewayID) + len(a.Article.URL)
 }
 
 func DecodeQ5Articles(data []byte) ([]ClientQ5Article, error) {
@@ -56,7 +57,7 @@ func DecodeQ5Articles(data []byte) ([]ClientQ5Article, error) {
 	if err != nil {
 		return nil, err
 	}
-	if int64(n)*16 > int64(r.Len()) { // cada articulo ocupa al menos 16 bytes
+	if int64(n)*24 > int64(r.Len()) { // cada articulo ocupa al menos 16 bytes y el Seq
 		return nil, io.ErrUnexpectedEOF
 	}
 	batch := make([]ClientQ5Article, 0, n)
@@ -66,6 +67,9 @@ func DecodeQ5Articles(data []byte) ([]ClientQ5Article, error) {
 			return nil, err
 		}
 		if a.Header.GatewayID, err = readString(r); err != nil {
+			return nil, err
+		}
+		if a.Header.Seq, err = readUint64(r); err != nil {
 			return nil, err
 		}
 		if a.Article, err = readQ5Article(r); err != nil {

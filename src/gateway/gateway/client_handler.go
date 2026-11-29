@@ -29,6 +29,11 @@ type clientHandler struct {
 	// por consulta, que replicas ya mandaron su EndOfResults.
 	barriers map[external.Query]*barrier.Barrier
 
+	// seq numera las filas de este cliente para que el pipeline pueda reconocer
+	// mensajes repetidos. No necesita mutex: hay una goroutine por cliente y es la
+	// unica dueña del socket y de este contador.
+	seq uint64
+
 	// los resultados no se mandan de a uno, se juntan por consulta hasta llegar a
 	// resultBatchSize bytes o hasta que termina la consulta (llegan todos sus EndOfResults)
 	resultBatchSize int
@@ -208,7 +213,7 @@ func (h *clientHandler) complete() bool {
 }
 
 func (h *clientHandler) publishRecord(row *parquet_row.ParquetRow) error {
-	body := inner.EncodeRecord(h.header(), inner.Record{
+	body := inner.EncodeRecord(h.recordHeader(), inner.Record{
 		Name:         row.Name,
 		URL:          row.URL,
 		InLanguage:   row.InLanguage.Identifier,
@@ -230,4 +235,15 @@ func (h *clientHandler) publishEndOfRecords() error {
 
 func (h *clientHandler) header() inner.Header {
 	return inner.Header{ClientID: h.clientID, GatewayID: h.gatewayID}
+}
+
+// recordHeader es el header de una fila: le toca el proximo numero de secuencia.
+// Es el unico lugar de todo el sistema donde se asigna un Seq; de ahi en mas los
+// nodos lo heredan tal cual. Los mensajes que no son hijos de una fila usan
+// header(), que deja Seq en 0.
+func (h *clientHandler) recordHeader() inner.Header {
+	h.seq++
+	header := h.header()
+	header.Seq = h.seq
+	return header
 }
