@@ -83,6 +83,7 @@ services:
       HTTP_TIMEOUT_SECONDS: "60"
       HTTP_MAX_RETRIES: "3"
       MAX_DOWNLOAD_MBPS: "25"
+      WAL_PATH: /data/wal
     depends_on:
       rabbitmq:
         condition: service_healthy

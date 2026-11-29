@@ -26,6 +26,7 @@ func loadConfig() (image_downloader.Config, error) {
 		HTTPTimeoutSeconds:    env.Int("HTTP_TIMEOUT_SECONDS"),
 		MaxRetries:            env.Int("HTTP_MAX_RETRIES"),
 		MaxDownloadMbps:       env.Int("MAX_DOWNLOAD_MBPS"),
+		WalPath:               env.String("WAL_PATH"),
 	}
 	return config, env.Err()
 }

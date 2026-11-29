@@ -10,6 +10,7 @@ import (
 	"tp-distribuidos/common/barrier"
 	"tp-distribuidos/common/dedup"
 	"tp-distribuidos/common/middleware"
+	"tp-distribuidos/common/persistence"
 	"tp-distribuidos/common/protocol/inner"
 )
 
@@ -36,25 +37,45 @@ type Config struct {
 	HTTPTimeoutSeconds int
 	MaxRetries         int
 	MaxDownloadMbps    int // limite de velocidad entre todos los workers
+
+	WalPath string
 }
+
+// tipos de entrada del wal: un byte con el tipo y despues el mensaje inner crudo. Hace falta el tipo
+// porque entryReceived y entryDone son el mismo mensaje (la biografia)
+const (
+	entryReceived byte = iota // llego una biografia
+	entryDone                 // se publico la biografia. si era la ultima, tambien el EndOfResults
+	entryEOF                  // llego el EOF de un filter. si completo, ya se mando el EndOfResults
+)
 
 // job es una tarea (descarga de imágen) pendiente,
 // viene con el ack para que cada subrutina lo llame al terminar
 type job struct {
 	header    inner.Header
 	biography inner.Biography
+	data      []byte // el mensaje crudo, para loggearlo como terminado
 	ack       func()
 }
 
 // clientState sirve para la barrera por cliente, con concurrencia en descargas
 // por más que hayan llegado todos los EOFs pueden haber descargas en curso.
+// pending y done van al wal: despues de una caida se sabe exactamente que biografias faltan
+// (las va a reentregar rabbit porque no se ackearon) y no se cierra el cliente antes de tiempo
 type clientState struct {
-	header   inner.Header
-	inFlight int // descargas encoladas/en curso que todavia no terminaron
-	filters  *barrier.Barrier
-	// las biografias ya encoladas
-	processed *dedup.Set
+	header  inner.Header
+	pending map[uint64]bioState // biografias recibidas sin terminar, por seq
+	done    *dedup.Set          // biografias ya publicadas, para descartar las repetidas
+	filters *barrier.Barrier
 }
+
+// estado de una biografia recibida que todavia no termino
+type bioState int
+
+const (
+	waiting     bioState = iota // en el wal pero sin worker: espera la reentrega despues de una caida
+	downloading                 // la tiene un worker
+)
 
 type ImageDownloader struct {
 	mom                   middleware.MultiRabbitMiddleware
@@ -67,8 +88,10 @@ type ImageDownloader struct {
 	jobs chan job       // el dispatcher encola, los workers consumen
 	wg   sync.WaitGroup // espera a los workers en el shutdown
 
-	mutex   sync.Mutex // protege clients
+	mutex   sync.Mutex // protege clients, wal y err. el wal se escribe en el mismo orden en que cambia el estado
 	clients map[string]*clientState
+	wal     *persistence.WAL
+	err     error
 }
 
 func NewImageDownloader(config Config) (*ImageDownloader, error) {
@@ -81,6 +104,9 @@ func NewImageDownloader(config Config) (*ImageDownloader, error) {
 	if config.Workers < 1 {
 		return nil, errors.New("image downloader needs IDOWNLOADER_WORKERS >= 1")
 	}
+	if config.WalPath == "" {
+		return nil, errors.New("image downloader needs WAL_PATH")
+	}
 	downloader := &ImageDownloader{
 		fetcher:               NewFetcher(config.UserAgent, time.Duration(config.HTTPTimeoutSeconds)*time.Second, config.MaxRetries, config.MaxDownloadMbps),
 		idownloaderID:         config.IDownloaderID,
@@ -90,8 +116,18 @@ func NewImageDownloader(config Config) (*ImageDownloader, error) {
 		jobs:                  make(chan job),
 		clients:               make(map[string]*clientState),
 	}
+	// en el restore se aplica al estado y la salida se tira: ya se publico antes de loggear
+	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
+		_, err := downloader.apply(data)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	downloader.wal = wal
 	mom, err := downloader.setUpRabbitCommunication(config)
 	if err != nil {
+		wal.Close()
 		return nil, err
 	}
 	downloader.mom = mom
@@ -121,12 +157,18 @@ func (downloader *ImageDownloader) setUpRabbitCommunication(config Config) (midd
 }
 
 func (downloader *ImageDownloader) Run() error {
+	defer downloader.wal.Close()
 	defer downloader.mom.Close()
 	downloader.startWorkers()
 	err := downloader.mom.StartConsuming()
 	close(downloader.jobs)
 	downloader.wg.Wait() // espera las descargas en curso antes de cortar
-	return err
+	if err != nil {
+		return err
+	}
+	downloader.mutex.Lock()
+	defer downloader.mutex.Unlock()
+	return downloader.err
 }
 
 func (downloader *ImageDownloader) Shutdown() {
@@ -148,9 +190,11 @@ func (downloader *ImageDownloader) worker() {
 }
 
 // callback corre en un thread: procesa secuencialmente los mensajes recibidos
-// encolando las tareas para los workers e incrementa inFlight por biografía recibida,
-// obviamente también es el que procesa los EOFs
+// encolando las tareas para los workers, obviamente también es el que procesa los EOFs
 func (downloader *ImageDownloader) callback(msg middleware.Message, ack func(), nack func()) {
+	if downloader.failed() {
+		return // ya fallo: no se ackea, al cerrar la conexion rabbit lo reentrega
+	}
 	data := []byte(msg.Body)
 	op, err := inner.ReadOpcode(data)
 	if err != nil {
@@ -167,52 +211,52 @@ func (downloader *ImageDownloader) callback(msg middleware.Message, ack func(), 
 			nack()
 			return
 		}
-		downloader.enqueueBiography(header, biography, ack) // el ack lo hace el worker
+		downloader.onBiography(header, biography, data, ack) // el ack lo hace el worker
 	case inner.OpEndOfRecords:
-		header, sender, err := inner.DecodeEndOfRecords(data)
-		if err != nil {
+		if _, _, err := inner.DecodeEndOfRecords(data); err != nil {
 			slog.Error("Decodificando EOF", "err", err)
 			nack()
 			return
 		}
-		ack() // el EOF se ackea al toque, desacoplado de la barrera
-		downloader.onEndOfRecords(header, sender)
+		downloader.onEndOfRecords(data, ack)
 	default:
 		slog.Error("Opcode inesperado", "op", op)
 		nack()
 	}
 }
 
-// enqueueBiography pone descarga en curso y la manda al channel.
-func (downloader *ImageDownloader) enqueueBiography(header inner.Header, biography inner.Biography, ack func()) {
+// onBiography loggea la biografia como recibida y la manda a un worker. Esta en disco antes de
+// procesar el siguiente mensaje, asi un EOF que viene atras nunca se loggea sin ella
+func (downloader *ImageDownloader) onBiography(header inner.Header, biography inner.Biography, data []byte, ack func()) {
 	downloader.mutex.Lock()
 	state := downloader.clientLocked(header)
-	if state.filters.Finished() {
-		slog.Warn("Descartado por cliente cerrado", "client", header.ClientID, "tipo", "biography", "url", biography.URL)
+	st, isPending := state.pending[header.Seq] //devuelve el valor y si la clave existe (si no existe st es waiting por default)
+	if state.filters.Finished() || state.done.Seen(header.Seq) || st == downloading {
 		downloader.mutex.Unlock()
-		ack() // el cliente ya cerro, biografia repetida de un filter que se cayo y volvio
+		slog.Warn("Descartada biografia repetida", "client", header.ClientID, "seq", header.Seq, "url", biography.URL)
+		ack() // ya se proceso o la tiene un worker: repetida de un filter que se cayo y volvio
 		return
 	}
-	// se descarta ANTES de encolar
-	if state.processed.Seen(header.Seq) {
-		slog.Info("Biografia duplicada descartada", "client", header.ClientID, "seq", header.Seq, "url", biography.URL)
-		downloader.mutex.Unlock()
-		ack()
-		return
+	if !isPending {
+		// nueva. si ya estaba pendiente es la reentrega de una que se loggeo antes de la caida
+		if err := downloader.handleLocked(entryReceived, data); err != nil {
+			downloader.mutex.Unlock()
+			downloader.fail(err)
+			return
+		}
 	}
-	state.processed.Mark(header.Seq)
-	state.inFlight++
+	state.pending[header.Seq] = downloading
 	downloader.mutex.Unlock()
-	downloader.jobs <- job{header: header, biography: biography, ack: ack}
+	downloader.jobs <- job{header: header, biography: biography, data: data, ack: ack}
 }
 
 // process baja la imagen (sin lock) y publica. después actualiza la barrera.
 func (downloader *ImageDownloader) process(j job) {
 	if err := downloader.publishBiography(j.header, j.biography); err != nil {
-		slog.Error("Publicando Q2Result", "client", j.header.ClientID, "err", err)
+		downloader.fail(err)
+		return
 	}
-	j.ack()
-	downloader.onBiographyDone(j.header.ClientID)
+	downloader.onBiographyDone(j)
 }
 
 // publishBiography baja la imagen (si hay) y publica el Q2Result. Si el artículo
@@ -237,60 +281,137 @@ func (downloader *ImageDownloader) publishResult(header inner.Header, biography 
 	return downloader.mom.Publish(downloader.outputGatewayExchange, []string{header.GatewayID}, middleware.Message{Body: string(body)})
 }
 
-// onBiographyDone descuenta una descarga y chequea la barrera.
-func (downloader *ImageDownloader) onBiographyDone(clientID string) {
+// onBiographyDone loggea la biografia como terminada (si era la ultima del cliente, antes manda
+// el EndOfResults) y recien ahi la ackea
+func (downloader *ImageDownloader) onBiographyDone(j job) {
 	downloader.mutex.Lock()
-	state := downloader.clients[clientID]
-	state.inFlight--
-	finished := downloader.barrierReachedLocked(state)
-	header := state.header
-	downloader.mutex.Unlock()
-	if finished {
-		downloader.sendEndOfResults(header)
+	if downloader.err != nil {
+		downloader.mutex.Unlock()
+		return
 	}
+	err := downloader.handleLocked(entryDone, j.data)
+	downloader.mutex.Unlock()
+	if err != nil {
+		downloader.fail(err)
+		return
+	}
+	j.ack()
 }
 
-// onEndOfRecords marca el EOF de un filter y chequea la barrera.
-func (downloader *ImageDownloader) onEndOfRecords(header inner.Header, sender int) {
+// onEndOfRecords loggea el EOF de un filter (si completo el cliente, antes manda el EndOfResults)
+// y lo ackea. Si quedan descargas el cierre lo hace la ultima en onBiographyDone
+func (downloader *ImageDownloader) onEndOfRecords(data []byte, ack func()) {
 	downloader.mutex.Lock()
-	state := downloader.clientLocked(header)
-	state.filters.Add(sender)
-	finished := downloader.barrierReachedLocked(state)
+	err := downloader.handleLocked(entryEOF, data)
 	downloader.mutex.Unlock()
-	if finished {
-		downloader.sendEndOfResults(header)
+	if err != nil {
+		downloader.fail(err)
+		return
 	}
+	ack()
 }
 
-// barrierReachedLocked (con mutex tomado) devuelve true una sola vez por cliente:
-// cuando llegaron todos los EOF Y no quedan descargas en curso. Se checkea tanto
-// en el momento que se termina de procesar una biografía y cuando llega un EOF siendo
-// que no sabemos cuándo se va a cumplir (race condition).
-func (downloader *ImageDownloader) barrierReachedLocked(state *clientState) bool {
-	if !state.filters.Complete() || state.inFlight > 0 {
-		return false
+// handleLocked (con mutex tomado ANTES) es el camino de cada entrada, igual que en los otros nodos:
+// aplicar -> publicar el EndOfResults (si cerro el cliente) -> append -> fsync. El que llama ackea.
+// Si la entrada que cierra el cliente esta en el wal, el EndOfResults ya salio. El mutex se mantiene
+// hasta el fsync asi el wal queda en el mismo orden en que cambio el estado
+func (downloader *ImageDownloader) handleLocked(kind byte, data []byte) error {
+	entry := append([]byte{kind}, data...)
+	closed, err := downloader.apply(entry)
+	if err != nil {
+		return err
 	}
-	if !state.filters.TryFinish() {
-		return false
+	if closed != nil {
+		if err := downloader.sendEndOfResults(*closed); err != nil {
+			return err
+		}
 	}
-	// ya no llega nada mas de este cliente: el guard de enqueueBiography descarta lo tardio
-	state.processed = nil
-	return true
+	if err := downloader.wal.Append(entry); err != nil {
+		return err
+	}
+	return downloader.wal.Sync()
 }
 
-func (downloader *ImageDownloader) sendEndOfResults(header inner.Header) {
+func (downloader *ImageDownloader) sendEndOfResults(header inner.Header) error {
 	slog.Info("Q2 terminado", "client", header.ClientID)
 	body := inner.EncodeEndOfResults(header, inner.Q2, downloader.idownloaderID)
-	if err := downloader.mom.Publish(downloader.outputGatewayExchange, []string{header.GatewayID}, middleware.Message{Body: string(body)}); err != nil {
-		slog.Error("Publicando EndOfResults(Q2)", "client", header.ClientID, "err", err)
+	return downloader.mom.Publish(downloader.outputGatewayExchange, []string{header.GatewayID}, middleware.Message{Body: string(body)})
+}
+
+// apply aplica una entrada al estado en memoria y devuelve el header del cliente si con esta
+// se cerro (llegaron todos los EOF y no quedan descargas), nunca manda: lo usa tambien el Restore
+func (downloader *ImageDownloader) apply(entry []byte) (*inner.Header, error) {
+	if len(entry) == 0 {
+		return nil, errors.New("empty wal entry")
 	}
+	kind, data := entry[0], entry[1:]
+	switch kind {
+	case entryReceived:
+		header, _, err := inner.DecodeBiography(data)
+		if err != nil {
+			return nil, err
+		}
+		downloader.clientLocked(header).pending[header.Seq] = waiting // en el restore ningun worker la tiene: espera la reentrega
+		return nil, nil
+	case entryDone:
+		header, _, err := inner.DecodeBiography(data)
+		if err != nil {
+			return nil, err
+		}
+		state := downloader.clientLocked(header)
+		delete(state.pending, header.Seq)
+		state.done.Mark(header.Seq)
+		return tryClose(state), nil
+	case entryEOF:
+		header, sender, err := inner.DecodeEndOfRecords(data)
+		if err != nil {
+			return nil, err
+		}
+		state := downloader.clientLocked(header)
+		state.filters.Add(sender)
+		return tryClose(state), nil
+	default:
+		return nil, fmt.Errorf("unknown wal entry %d", kind)
+	}
+}
+
+// tryClose devuelve el header del cliente una sola vez: cuando llegaron todos los EOF Y no quedan
+// descargas. Se chequea al terminar una biografia y al llegar un EOF porque no sabemos cual pasa ultimo
+func tryClose(state *clientState) *inner.Header {
+	if len(state.pending) > 0 || !state.filters.TryFinish() {
+		return nil
+	}
+	header := state.header
+	return &header
+}
+
+// fail deja de consumir sin ackear: el nodo muere, el monitor lo levanta y con el Restore sigue
+func (downloader *ImageDownloader) fail(err error) {
+	slog.Error("Stopping image downloader", "err", err)
+	downloader.mutex.Lock()
+	if downloader.err == nil {
+		downloader.err = err
+	}
+	downloader.mutex.Unlock()
+	_ = downloader.mom.StopConsuming()
+}
+
+func (downloader *ImageDownloader) failed() bool {
+	downloader.mutex.Lock()
+	defer downloader.mutex.Unlock()
+	return downloader.err != nil
 }
 
 // clientLocked devuelve el estado del cliente (creandolo si no existe), necesita el mutex tomado.
 func (downloader *ImageDownloader) clientLocked(header inner.Header) *clientState {
 	state, ok := downloader.clients[header.ClientID]
 	if !ok {
-		state = &clientState{header: header, filters: barrier.New(downloader.filterAmount), processed: dedup.New()}
+		state = &clientState{
+			header:  header,
+			pending: make(map[uint64]bioState),
+			done:    dedup.New(),
+			filters: barrier.New(downloader.filterAmount),
+		}
 		downloader.clients[header.ClientID] = state
 	}
 	return state
