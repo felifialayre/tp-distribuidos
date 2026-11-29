@@ -243,10 +243,10 @@ func (f *AboveAverageFilter) tryFilter(header inner.Header) []output {
 	state.processed = nil
 
 	var outputs []output
-	for len(above) > 0 {
+	for index := 0; len(above) > 0; index++ {
 		chunk := above[:min(len(above), maxArticlesPerMessage)]
 		above = above[len(chunk):]
-		outputs = append(outputs, output{gatewayID: header.GatewayID, body: inner.EncodeQ5Result(header, chunk)})
+		outputs = append(outputs, output{gatewayID: header.GatewayID, body: inner.EncodeQ5Result(header, chunk, f.aboveAverageID, index)})
 	}
 	return append(outputs, output{gatewayID: header.GatewayID, body: inner.EncodeEndOfResults(header, inner.Q5, f.aboveAverageID)})
 }

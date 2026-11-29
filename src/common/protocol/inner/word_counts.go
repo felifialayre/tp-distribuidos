@@ -90,24 +90,66 @@ func DecodeWords(data []byte) ([]Words, error) {
 	return batch, nil
 }
 
-func EncodeWordCounts(h Header, counts []WordCount) []byte {
-	return encodeCounts(OpWordCounts, h, counts)
+func EncodeWordCounts(h Header, counts []WordCount, sender, chunk int) []byte {
+	msg := appendHeader(make([]byte, 0, headerSize(h)+12), OpWordCounts, h)
+	msg = appendUint32(msg, uint32(sender))
+	msg = appendUint32(msg, uint32(chunk))
+	return appendCounts(msg, counts)
 }
 
-func DecodeWordCounts(data []byte) (Header, []WordCount, error) {
-	return decodeCounts(OpWordCounts, data)
+func DecodeWordCounts(data []byte) (Header, []WordCount, int, int, error) {
+	r := bytes.NewReader(data)
+
+	h, err := readHeader(r, OpWordCounts)
+	if err != nil {
+		return Header{}, nil, 0, 0, err
+	}
+	sender, err := readUint32(r)
+	if err != nil {
+		return Header{}, nil, 0, 0, err
+	}
+	chunk, err := readUint32(r)
+	if err != nil {
+		return Header{}, nil, 0, 0, err
+	}
+	counts, err := readCounts(r)
+	if err != nil {
+		return Header{}, nil, 0, 0, err
+	}
+	if r.Len() != 0 {
+		return Header{}, nil, 0, 0, io.ErrShortBuffer
+	}
+	return h, counts, int(sender), int(chunk), nil
 }
 
-func EncodeQ4Result(h Header, counts []WordCount) []byte {
-	return encodeCounts(OpQ4Result, h, counts)
+func EncodeQ4Result(h Header, counts []WordCount, sender int) []byte {
+	msg := appendHeader(make([]byte, 0, headerSize(h)+8), OpQ4Result, h)
+	msg = appendUint32(msg, uint32(sender))
+	return appendCounts(msg, counts)
 }
 
-func DecodeQ4Result(data []byte) (Header, []WordCount, error) {
-	return decodeCounts(OpQ4Result, data)
+func DecodeQ4Result(data []byte) (Header, []WordCount, int, error) {
+	r := bytes.NewReader(data)
+
+	h, err := readHeader(r, OpQ4Result)
+	if err != nil {
+		return Header{}, nil, 0, err
+	}
+	sender, err := readUint32(r)
+	if err != nil {
+		return Header{}, nil, 0, err
+	}
+	counts, err := readCounts(r)
+	if err != nil {
+		return Header{}, nil, 0, err
+	}
+	if r.Len() != 0 {
+		return Header{}, nil, 0, io.ErrShortBuffer
+	}
+	return h, counts, int(sender), nil
 }
 
-func encodeCounts(op Opcode, h Header, counts []WordCount) []byte {
-	msg := appendHeader(make([]byte, 0, headerSize(h)+4), op, h)
+func appendCounts(msg []byte, counts []WordCount) []byte {
 	msg = appendUint32(msg, uint32(len(counts)))
 	for _, c := range counts {
 		msg = appendString(msg, c.Word)
@@ -116,34 +158,25 @@ func encodeCounts(op Opcode, h Header, counts []WordCount) []byte {
 	return msg
 }
 
-func decodeCounts(op Opcode, data []byte) (Header, []WordCount, error) {
-	r := bytes.NewReader(data)
-
-	h, err := readHeader(r, op)
-	if err != nil {
-		return Header{}, nil, err
-	}
+func readCounts(r *bytes.Reader) ([]WordCount, error) {
 	n, err := readUint32(r)
 	if err != nil {
-		return Header{}, nil, err
+		return nil, err
 	}
 	if int64(n)*8 > int64(r.Len()) {
-		return Header{}, nil, io.ErrUnexpectedEOF
+		return nil, io.ErrUnexpectedEOF
 	}
 	counts := make([]WordCount, 0, n)
 	for range n {
 		word, err := readString(r)
 		if err != nil {
-			return Header{}, nil, err
+			return nil, err
 		}
 		count, err := readUint32(r)
 		if err != nil {
-			return Header{}, nil, err
+			return nil, err
 		}
 		counts = append(counts, WordCount{Word: word, Count: count})
 	}
-	if r.Len() != 0 {
-		return Header{}, nil, io.ErrShortBuffer
-	}
-	return h, counts, nil
+	return counts, nil
 }

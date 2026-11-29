@@ -297,10 +297,10 @@ func (a *Accumulator) countsOutputs(header inner.Header, counts map[string]uint3
 	var outputs []output
 	// claro manda de a chunks, habria que usar el multibatcher
 	for i, list := range byReducer {
-		for len(list) > 0 {
+		for index := 0; len(list) > 0; index++ {
 			chunk := list[:min(len(list), maxCountsPerMessage)]
 			list = list[len(chunk):]
-			outputs = append(outputs, output{exchange: a.outputExchange, keys: []string{a.reducerKeys[i]}, body: inner.EncodeWordCounts(header, chunk)})
+			outputs = append(outputs, output{exchange: a.outputExchange, keys: []string{a.reducerKeys[i]}, body: inner.EncodeWordCounts(header, chunk, a.accumulatorID, index)})
 		}
 	}
 	return outputs
