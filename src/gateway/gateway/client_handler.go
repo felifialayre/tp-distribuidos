@@ -31,10 +31,9 @@ type clientHandler struct {
 	barriers map[external.Query]*barrier.Barrier
 	// por consulta, los resultados ya escritos, por Seq de la fila
 	processedResults map[external.Query]*dedup.Set
-	// Q3 va aparte: las palabras de una fila se reparten entre las replicas del join, asi
-	// que varias emiten con el mismo Seq y hay que mirar (join, Seq). Si se mirara solo el
-	// Seq se descartarian palabras legitimas
-	processedQ3 map[int]*dedup.Set
+	processedQ3      map[int]*dedup.Set
+	processedQ4      *dedup.Set
+	processedQ5      map[int]*dedup.Set
 
 	// seq numera las filas de este cliente para que el pipeline pueda reconocer
 	// mensajes repetidos.
@@ -66,11 +65,11 @@ func newClientHandler(clientID, gatewayID string, conn net.Conn, mom middleware.
 		processedResults: map[external.Query]*dedup.Set{
 			external.Q1: dedup.New(),
 			external.Q2: dedup.New(),
-			external.Q4: dedup.New(),
-			external.Q5: dedup.New(),
 		},
 
 		processedQ3: make(map[int]*dedup.Set),
+		processedQ4: dedup.New(),
+		processedQ5: make(map[int]*dedup.Set),
 
 		resultBatchSize: resultBatchSize,
 		batches:         make(map[external.Query]*external.ResultBuffer),
@@ -176,22 +175,43 @@ func (h *clientHandler) q3Processed(sender int) *dedup.Set {
 	return processed
 }
 
-func (h *clientHandler) sendQ4Result(top []inner.WordCount) error {
+func (h *clientHandler) sendQ4Result(sender int, top []inner.WordCount) error {
+	if h.processedQ4.Seen(uint64(sender)) {
+		slog.Info("Resultado duplicado descartado", "client", h.clientID, "query", external.Q4, "sorter", sender, "palabras", len(top))
+		return nil
+	}
 	for _, wc := range top {
 		if err := h.addResult(external.Q4, external.Q4Row(wc.Word, wc.Count)); err != nil {
 			return err
 		}
 	}
+	h.processedQ4.Mark(uint64(sender))
 	return nil
 }
 
-func (h *clientHandler) sendQ5Result(articles []inner.Q5Article) error {
+func (h *clientHandler) sendQ5Result(sender, chunk int, articles []inner.Q5Article) error {
+	processed := h.q5Processed(sender)
+	if processed.Seen(uint64(chunk)) {
+		slog.Info("Resultado duplicado descartado", "client", h.clientID, "query", external.Q5, "aboveAverage", sender, "chunk", chunk, "articulos", len(articles))
+		return nil
+	}
 	for _, article := range articles {
 		if err := h.addResult(external.Q5, external.Q5Row(article.URL, article.Count)); err != nil {
 			return err
 		}
 	}
+	processed.Mark(uint64(chunk))
 	return nil
+}
+
+// q5Processed devuelve los chunks ya escritos de esa replica del above_average, si no existe lo crea
+func (h *clientHandler) q5Processed(sender int) *dedup.Set {
+	processed, ok := h.processedQ5[sender]
+	if !ok {
+		processed = dedup.New()
+		h.processedQ5[sender] = processed
+	}
+	return processed
 }
 
 // addResult agrega una fila al batch de su consulta. El batch sale cuando llega a

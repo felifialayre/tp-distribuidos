@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"tp-distribuidos/common/barrier"
+	"tp-distribuidos/common/dedup"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/persistence"
 	"tp-distribuidos/common/protocol/inner"
@@ -31,8 +32,9 @@ type Config struct {
 }
 
 type clientState struct {
-	top      *ranking.TopN
-	reducers *barrier.Barrier
+	top       *ranking.TopN
+	reducers  *barrier.Barrier
+	processed *dedup.Set
 }
 
 type Sorter struct {
@@ -163,11 +165,11 @@ func (s *Sorter) apply(data []byte) ([]output, error) {
 
 	switch op {
 	case inner.OpWordCounts:
-		header, counts, err := inner.DecodeWordCounts(data)
+		header, counts, sender, _, err := inner.DecodeWordCounts(data)
 		if err != nil {
 			return nil, err
 		}
-		s.handleWordCounts(header, counts)
+		s.handleWordCounts(header, counts, sender)
 		return nil, nil
 	case inner.OpEndOfRecords:
 		header, sender, err := inner.DecodeEndOfRecords(data)
@@ -180,15 +182,21 @@ func (s *Sorter) apply(data []byte) ([]output, error) {
 	}
 }
 
-func (s *Sorter) handleWordCounts(header inner.Header, counts []inner.WordCount) {
+func (s *Sorter) handleWordCounts(header inner.Header, counts []inner.WordCount, sender int) {
 	state := s.client(header.ClientID)
 	if state.reducers.Finished() {
 		slog.Warn("Descartado por cliente cerrado", "client", header.ClientID, "tipo", "wordCounts", "conteos", len(counts))
 		return // el cliente ya cerro, top repetido de un reducer que se cayo y volvio
 	}
+	// cada reducer manda un solo top parcial por cliente, asi que el emisor nombra al mensaje
+	if state.processed.Seen(uint64(sender)) {
+		slog.Info("Top parcial duplicado descartado", "client", header.ClientID, "reducer", sender, "conteos", len(counts))
+		return
+	}
 	for _, wc := range counts {
 		state.top.Add(wc)
 	}
+	state.processed.Mark(uint64(sender))
 }
 
 // handleEndOfRecords devuelve el top y el EOF para el gateway si con este EOF se completo el cliente
@@ -204,10 +212,11 @@ func (s *Sorter) handleEndOfRecords(header inner.Header, sender int) []output {
 	slog.Info("Top 20 ready", "client", header.ClientID)
 
 	items := state.top.Items()
-	state.top = nil // ya no hace falta, queda solo la barrera
+	state.top = nil // ya no llega nada mas de este cliente
+	state.processed = nil
 	var outputs []output
 	if len(items) > 0 {
-		outputs = append(outputs, output{gatewayID: header.GatewayID, body: inner.EncodeQ4Result(header, items)})
+		outputs = append(outputs, output{gatewayID: header.GatewayID, body: inner.EncodeQ4Result(header, items, s.sorterID)})
 	}
 	return append(outputs, output{gatewayID: header.GatewayID, body: inner.EncodeEndOfResults(header, inner.Q4, s.sorterID)})
 }
@@ -215,7 +224,7 @@ func (s *Sorter) handleEndOfRecords(header inner.Header, sender int) []output {
 func (s *Sorter) client(clientID string) *clientState {
 	state, ok := s.clients[clientID]
 	if !ok {
-		state = &clientState{top: ranking.NewTopN(ranking.TopSize), reducers: barrier.New(s.reducerAmount)}
+		state = &clientState{top: ranking.NewTopN(ranking.TopSize), reducers: barrier.New(s.reducerAmount), processed: dedup.New()}
 		s.clients[clientID] = state
 	}
 	return state

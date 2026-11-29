@@ -7,6 +7,7 @@ import (
 	"log/slog"
 
 	"tp-distribuidos/common/barrier"
+	"tp-distribuidos/common/dedup"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/persistence"
 	"tp-distribuidos/common/protocol/inner"
@@ -36,6 +37,7 @@ type Config struct {
 type clientState struct {
 	counts       map[string]uint32
 	accumulators *barrier.Barrier
+	processed    map[int]*dedup.Set
 }
 
 type Reducer struct {
@@ -183,11 +185,11 @@ func (r *Reducer) apply(data []byte) ([]output, error) {
 
 	switch op {
 	case inner.OpWordCounts:
-		header, counts, err := inner.DecodeWordCounts(data)
+		header, counts, sender, chunk, err := inner.DecodeWordCounts(data)
 		if err != nil {
 			return nil, err
 		}
-		r.handleWordCounts(header, counts)
+		r.handleWordCounts(header, counts, sender, chunk)
 		return nil, nil
 	case inner.OpEndOfRecords:
 		header, sender, err := inner.DecodeEndOfRecords(data)
@@ -200,15 +202,31 @@ func (r *Reducer) apply(data []byte) ([]output, error) {
 	}
 }
 
-func (r *Reducer) handleWordCounts(header inner.Header, counts []inner.WordCount) {
+func (r *Reducer) handleWordCounts(header inner.Header, counts []inner.WordCount, sender, chunk int) {
 	state := r.client(header.ClientID)
 	if state.accumulators.Finished() {
 		slog.Warn("Descartado por cliente cerrado", "client", header.ClientID, "tipo", "wordCounts", "conteos", len(counts))
 		return // el cliente ya cerro, conteos repetidos de un accumulator que se cayo y volvio
 	}
+	processed := chunksProcessed(state, sender)
+	if processed.Seen(uint64(chunk)) {
+		slog.Info("Chunk duplicado descartado", "client", header.ClientID, "accumulator", sender, "chunk", chunk, "conteos", len(counts))
+		return
+	}
 	for _, wc := range counts {
 		state.counts[wc.Word] += wc.Count
 	}
+	processed.Mark(uint64(chunk))
+}
+
+// chunksProcessed devuelve los chunks ya sumados de ese accumulator, si no existe lo crea
+func chunksProcessed(state *clientState, sender int) *dedup.Set {
+	processed, ok := state.processed[sender]
+	if !ok {
+		processed = dedup.New()
+		state.processed[sender] = processed
+	}
+	return processed
 }
 
 // handleEndOfRecords devuelve el top parcial y el EOF para el sorter si con este EOF se completo el cliente
@@ -227,12 +245,13 @@ func (r *Reducer) handleEndOfRecords(header inner.Header, sender int) []output {
 		top.Add(inner.WordCount{Word: word, Count: count})
 	}
 	slog.Info("Partial top ready", "client", header.ClientID, "words", len(state.counts))
-	state.counts = nil // ya no hace falta, queda solo la barrera
+	state.counts = nil // ya no llega nada mas de este cliente
+	state.processed = nil
 
 	key := []string{r.sorterKeys[crc32.ChecksumIEEE([]byte(header.ClientID))%uint32(len(r.sorterKeys))]}
 	var outputs []output
 	if items := top.Items(); len(items) > 0 {
-		outputs = append(outputs, output{key: key, body: inner.EncodeWordCounts(header, items)})
+		outputs = append(outputs, output{key: key, body: inner.EncodeWordCounts(header, items, r.reducerID, 0)})
 	}
 	return append(outputs, output{key: key, body: inner.EncodeEndOfRecords(header, r.reducerID)})
 }
@@ -240,7 +259,7 @@ func (r *Reducer) handleEndOfRecords(header inner.Header, sender int) []output {
 func (r *Reducer) client(clientID string) *clientState {
 	state, ok := r.clients[clientID]
 	if !ok {
-		state = &clientState{counts: make(map[string]uint32), accumulators: barrier.New(r.accumulatorAmount)}
+		state = &clientState{counts: make(map[string]uint32), accumulators: barrier.New(r.accumulatorAmount), processed: make(map[int]*dedup.Set)}
 		r.clients[clientID] = state
 	}
 	return state

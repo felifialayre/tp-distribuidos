@@ -219,21 +219,21 @@ func (g *Gateway) dispatchResult(data []byte) error {
 		})
 		return nil
 	case inner.OpQ4Result:
-		header, result, err := inner.DecodeQ4Result(data)
+		header, result, sender, err := inner.DecodeQ4Result(data)
 		if err != nil {
 			return err
 		}
 		g.sendToClient(header.ClientID, func(client *clientHandler) error {
-			return client.sendQ4Result(result)
+			return client.sendQ4Result(sender, result)
 		})
 		return nil
 	case inner.OpQ5Result:
-		header, result, err := inner.DecodeQ5Result(data)
+		header, result, sender, chunk, err := inner.DecodeQ5Result(data)
 		if err != nil {
 			return err
 		}
 		g.sendToClient(header.ClientID, func(client *clientHandler) error {
-			return client.sendQ5Result(result)
+			return client.sendQ5Result(sender, chunk, result)
 		})
 		return nil
 	case inner.OpEndOfResults:
