@@ -47,6 +47,7 @@ type Filter struct {
 	outputIDownloaderExchange string
 	outputIDownloaderKeys     []string // una clave de ruteo por replica de image downloader
 	outputGatewayExchange     string
+	err                       error
 }
 
 func NewFilter(config FilterConfig) (*Filter, error) {
@@ -116,45 +117,66 @@ func keys(prefix string, amount int) []string {
 
 func (f *Filter) Run() error {
 	defer f.mom.Close()
-	return f.mom.StartConsuming()
+	if err := f.mom.StartConsuming(); err != nil {
+		return err
+	}
+	return f.err
 }
 
 func (f *Filter) Shutdown() {
 	_ = f.mom.StopConsuming()
 }
 
+// un mensaje roto se descarta (nack), reintentarlo fallaria siempre. Si falla un publish el mensaje
+// esta bien: se muere sin ackear y al volver rabbit lo reentrega
 func (f *Filter) callback(msg middleware.Message, ack func(), nack func()) {
-	if err := f.handleMessage([]byte(msg.Body)); err != nil {
-		slog.Error("Handling message", "err", err)
+	if f.err != nil {
+		return // ya fallo: no se ackea, al cerrar la conexion rabbit lo reentrega
+	}
+	data := []byte(msg.Body)
+	op, err := inner.ReadOpcode(data)
+	if err != nil {
+		slog.Error("Reading opcode", "err", err)
 		nack()
+		return
+	}
+
+	switch op {
+	case inner.OpRecord:
+		header, record, decodeErr := inner.DecodeRecord(data)
+		if decodeErr != nil {
+			slog.Error("Decoding record", "err", decodeErr)
+			nack()
+			return
+		}
+		err = f.handleRecord(header, record)
+	case inner.OpEndOfRecords:
+		// el emisor no se usa, el filter no tiene barrera, reenvia el EOF al recibirlo
+		header, _, decodeErr := inner.DecodeEndOfRecords(data)
+		if decodeErr != nil {
+			slog.Error("Decoding EOF", "err", decodeErr)
+			nack()
+			return
+		}
+		err = f.handleEndOfRecords(header)
+	default:
+		slog.Error("Unexpected opcode", "op", op)
+		nack()
+		return
+	}
+	if err != nil {
+		f.fail(err)
 		return
 	}
 	ack()
 }
 
-func (f *Filter) handleMessage(data []byte) error {
-	op, err := inner.ReadOpcode(data)
-	if err != nil {
-		return err
-	}
-
-	switch op {
-	case inner.OpRecord:
-		header, record, err := inner.DecodeRecord(data)
-		if err != nil {
-			return err
-		}
-		return f.handleRecord(header, record)
-	case inner.OpEndOfRecords:
-		// el emisor no se usa, el filter no tiene barrera, reenvia el EOF al recibirlo
-		header, _, err := inner.DecodeEndOfRecords(data)
-		if err != nil {
-			return err
-		}
-		return f.handleEndOfRecords(header)
-	default:
-		return inner.ErrUnexpectedOpcode
-	}
+// fail deja de consumir sin ackear: el nodo muere y el monitor lo levanta. No tiene estado,
+// asi que no hay nada que restaurar
+func (f *Filter) fail(err error) {
+	slog.Error("Stopping filter", "err", err)
+	f.err = err
+	_ = f.mom.StopConsuming()
 }
 
 func (f *Filter) handleRecord(header inner.Header, row inner.Record) error {
