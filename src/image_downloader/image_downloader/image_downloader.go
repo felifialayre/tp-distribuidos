@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"tp-distribuidos/common/barrier"
+	"tp-distribuidos/common/dedup"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/protocol/inner"
 )
@@ -51,6 +52,8 @@ type clientState struct {
 	header   inner.Header
 	inFlight int // descargas encoladas/en curso que todavia no terminaron
 	filters  *barrier.Barrier
+	// las biografias ya encoladas
+	processed *dedup.Set
 }
 
 type ImageDownloader struct {
@@ -190,6 +193,14 @@ func (downloader *ImageDownloader) enqueueBiography(header inner.Header, biograp
 		ack() // el cliente ya cerro, biografia repetida de un filter que se cayo y volvio
 		return
 	}
+	// se descarta ANTES de encolar
+	if state.processed.Seen(header.Seq) {
+		slog.Info("Biografia duplicada descartada", "client", header.ClientID, "seq", header.Seq, "url", biography.URL)
+		downloader.mutex.Unlock()
+		ack()
+		return
+	}
+	state.processed.Mark(header.Seq)
 	state.inFlight++
 	downloader.mutex.Unlock()
 	downloader.jobs <- job{header: header, biography: biography, ack: ack}
@@ -259,7 +270,12 @@ func (downloader *ImageDownloader) barrierReachedLocked(state *clientState) bool
 	if !state.filters.Complete() || state.inFlight > 0 {
 		return false
 	}
-	return state.filters.TryFinish()
+	if !state.filters.TryFinish() {
+		return false
+	}
+	// ya no llega nada mas de este cliente: el guard de enqueueBiography descarta lo tardio
+	state.processed = nil
+	return true
 }
 
 func (downloader *ImageDownloader) sendEndOfResults(header inner.Header) {
@@ -274,7 +290,7 @@ func (downloader *ImageDownloader) sendEndOfResults(header inner.Header) {
 func (downloader *ImageDownloader) clientLocked(header inner.Header) *clientState {
 	state, ok := downloader.clients[header.ClientID]
 	if !ok {
-		state = &clientState{header: header, filters: barrier.New(downloader.filterAmount)}
+		state = &clientState{header: header, filters: barrier.New(downloader.filterAmount), processed: dedup.New()}
 		downloader.clients[header.ClientID] = state
 	}
 	return state

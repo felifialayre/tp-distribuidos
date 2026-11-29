@@ -9,6 +9,7 @@ import (
 
 	"tp-distribuidos/common/barrier"
 	"tp-distribuidos/common/batch"
+	"tp-distribuidos/common/dedup"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/parquet_row"
 	"tp-distribuidos/common/persistence"
@@ -69,9 +70,10 @@ type StopwordsFilter struct {
 	outputAboveAverageExchange string
 	outputAboveAverageKeys     []string
 
-	filterBarriers map[string]*barrier.Barrier
-	wal            *persistence.WAL
-	err            error
+	filterBarriers     map[string]*barrier.Barrier
+	processedAbstracts map[string]*dedup.Set
+	wal                *persistence.WAL
+	err                error
 }
 
 func NewStopwordsFilter(config Config) (*StopwordsFilter, error) {
@@ -90,7 +92,8 @@ func NewStopwordsFilter(config Config) (*StopwordsFilter, error) {
 		outputAboveAverageExchange: config.OutputAboveAverageExchange,
 		outputAboveAverageKeys:     keys(config.AboveAveragePrefix, config.AboveAverageAmount),
 
-		filterBarriers: make(map[string]*barrier.Barrier),
+		filterBarriers:     make(map[string]*barrier.Barrier),
+		processedAbstracts: make(map[string]*dedup.Set),
 	}
 	// el unico estado son las barreras, en el wal solo hay EOFs: se aplican y la salida se tira, ya se publico
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
@@ -256,6 +259,8 @@ func (s *StopwordsFilter) apply(data []byte) (*inner.Header, error) {
 	if !filters.TryFinish() {
 		return nil, nil // faltan filters por terminar
 	}
+	// ya no llega nada mas de este cliente -> limpio
+	delete(s.processedAbstracts, header.ClientID)
 	return &header, nil
 }
 
@@ -264,10 +269,16 @@ func (s *StopwordsFilter) handleAbstract(header inner.Header, abstract inner.Abs
 		slog.Warn("Descartado por cliente cerrado", "client", header.ClientID, "tipo", "abstract", "url", abstract.URL)
 		return // el cliente ya cerro, abstract repetido de un filter que se cayo y volvio
 	}
+	processed := s.abstractsProcessed(header.ClientID)
+	if processed.Seen(header.Seq) {
+		slog.Info("Abstract duplicado descartado", "client", header.ClientID, "seq", header.Seq, "url", abstract.URL)
+		return
+	}
 	result := words(abstract.Text)
 	s.sendQ5(header, abstract, len(result))
 	s.sendQ4(header, abstract, result)
 	s.sendToJoin(header, abstract, result)
+	processed.Mark(header.Seq)
 }
 
 // los articulos de 2021 en adelante van al above average filter, elegido por url;
@@ -336,6 +347,16 @@ func (s *StopwordsFilter) sendEndOfRecords(header inner.Header) error {
 		return err
 	}
 	return s.mom.Publish(s.outputAboveAverageExchange, s.outputAboveAverageKeys, eof)
+}
+
+// abstractsProcessed devuelve los abstracts ya procesados del cliente, si no existe lo crea
+func (s *StopwordsFilter) abstractsProcessed(clientID string) *dedup.Set {
+	processed, ok := s.processedAbstracts[clientID]
+	if !ok {
+		processed = dedup.New()
+		s.processedAbstracts[clientID] = processed
+	}
+	return processed
 }
 
 // filterBarrier devuelve la barrera de filters del cliente, si no existe la crea

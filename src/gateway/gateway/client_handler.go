@@ -7,6 +7,7 @@ import (
 	"net"
 
 	"tp-distribuidos/common/barrier"
+	"tp-distribuidos/common/dedup"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/parquet_row"
 	"tp-distribuidos/common/protocol/external"
@@ -28,10 +29,11 @@ type clientHandler struct {
 	filterKeys []string // una clave de ruteo por replica del filter
 	// por consulta, que replicas ya mandaron su EndOfResults.
 	barriers map[external.Query]*barrier.Barrier
+	// por consulta, los resultados ya escritos, por Seq de la fila
+	processedResults map[external.Query]*dedup.Set
 
 	// seq numera las filas de este cliente para que el pipeline pueda reconocer
-	// mensajes repetidos. No necesita mutex: hay una goroutine por cliente y es la
-	// unica dueña del socket y de este contador.
+	// mensajes repetidos.
 	seq uint64
 
 	// los resultados no se mandan de a uno, se juntan por consulta hasta llegar a
@@ -55,6 +57,14 @@ func newClientHandler(clientID, gatewayID string, conn net.Conn, mom middleware.
 			external.Q3: barrier.New(joinAmount),
 			external.Q4: barrier.New(sorterAmount),
 			external.Q5: barrier.New(aboveAverageAmount),
+		},
+
+		processedResults: map[external.Query]*dedup.Set{
+			external.Q1: dedup.New(),
+			external.Q2: dedup.New(),
+			external.Q3: dedup.New(),
+			external.Q4: dedup.New(),
+			external.Q5: dedup.New(),
 		},
 
 		resultBatchSize: resultBatchSize,
@@ -106,8 +116,19 @@ func (h *clientHandler) handleEndOfRecords() error {
 	return h.publishEndOfRecords()
 }
 
-func (h *clientHandler) sendQ1Result(url, dateModified string) error {
-	return h.addResult(external.Q1, external.Q1Row(url, dateModified))
+// un filter que se cayo antes de ackear vuelve a publicar la fila de Q1, y el Seq
+// del record que la origino permite reconocerla
+func (h *clientHandler) sendQ1Result(seq uint64, url, dateModified string) error {
+	processed := h.processedResults[external.Q1]
+	if processed.Seen(seq) {
+		slog.Info("Resultado duplicado descartado", "client", h.clientID, "query", external.Q1, "seq", seq, "url", url)
+		return nil
+	}
+	if err := h.addResult(external.Q1, external.Q1Row(url, dateModified)); err != nil {
+		return err
+	}
+	processed.Mark(seq)
+	return nil
 }
 
 func (h *clientHandler) sendQ2Result(result inner.Q2Result) error {
@@ -237,10 +258,7 @@ func (h *clientHandler) header() inner.Header {
 	return inner.Header{ClientID: h.clientID, GatewayID: h.gatewayID}
 }
 
-// recordHeader es el header de una fila: le toca el proximo numero de secuencia.
-// Es el unico lugar de todo el sistema donde se asigna un Seq; de ahi en mas los
-// nodos lo heredan tal cual. Los mensajes que no son hijos de una fila usan
-// header(), que deja Seq en 0.
+// recordHeader devuelve el header de una fila asignadole su seq number (solo acá se asigna)
 func (h *clientHandler) recordHeader() inner.Header {
 	h.seq++
 	header := h.header()
