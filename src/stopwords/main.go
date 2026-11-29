@@ -81,6 +81,8 @@ func loadConfig() (stopwords.Config, error) {
 
 		MomHost: momHost,
 		MomPort: momPort,
+
+		WalPath: os.Getenv("WAL_PATH"),
 	}, nil
 }
 

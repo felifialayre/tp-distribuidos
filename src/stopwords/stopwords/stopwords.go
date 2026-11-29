@@ -11,6 +11,7 @@ import (
 	"tp-distribuidos/common/batch"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/parquet_row"
+	"tp-distribuidos/common/persistence"
 	"tp-distribuidos/common/protocol/inner"
 )
 
@@ -46,6 +47,8 @@ type Config struct {
 
 	MomHost string
 	MomPort int
+
+	WalPath string
 }
 
 type StopwordsFilter struct {
@@ -67,6 +70,8 @@ type StopwordsFilter struct {
 	outputAboveAverageKeys     []string
 
 	filterBarriers map[string]*barrier.Barrier
+	wal            *persistence.WAL
+	err            error
 }
 
 func NewStopwordsFilter(config Config) (*StopwordsFilter, error) {
@@ -87,15 +92,29 @@ func NewStopwordsFilter(config Config) (*StopwordsFilter, error) {
 
 		filterBarriers: make(map[string]*barrier.Barrier),
 	}
+	// el unico estado son las barreras, en el wal solo hay EOFs: se aplican y la salida se tira, ya se publico
+	wal, err := persistence.OpenWAL(config.WalPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := wal.Restore(func(data []byte) error {
+		_, err := s.apply(data)
+		return err
+	}); err != nil {
+		wal.Close()
+		return nil, err
+	}
+	s.wal = wal
 	mom, err := s.setUpRabbitCommunication(config)
 	if err != nil {
+		wal.Close()
 		return nil, err
 	}
 	s.mom = mom
 	s.joinBatcher = batch.NewBatcher(config.BatchBytes, inner.LangWordGroupSize, s.publishLangWordGroups)
 	s.accumulatorBatcher = batch.NewBatcher(config.BatchBytes, inner.WordsSize, s.publishWords)
 	s.aboveAverageBatcher = batch.NewBatcher(config.BatchBytes, inner.ClientQ5ArticleSize, s.publishQ5Articles)
-	s.batches = batch.NewMultiBatcher(middleware.DefaultPrefetch, s.joinBatcher, s.accumulatorBatcher, s.aboveAverageBatcher)
+	s.batches = batch.NewMultiBatcher(middleware.DefaultPrefetch, wal, s.joinBatcher, s.accumulatorBatcher, s.aboveAverageBatcher)
 	return s, nil
 }
 
@@ -114,6 +133,9 @@ func validateConfig(config Config) error {
 	}
 	if config.BatchBytes < 1 {
 		return errors.New("stopwords needs BATCH_BYTES")
+	}
+	if config.WalPath == "" {
+		return errors.New("stopwords needs WAL_PATH")
 	}
 	return nil
 }
@@ -155,59 +177,101 @@ func keys(prefix string, amount int) []string {
 }
 
 func (s *StopwordsFilter) Run() error {
+	defer s.wal.Close()
 	defer s.mom.Close()
-	return s.mom.StartConsuming()
+	if err := s.mom.StartConsuming(); err != nil {
+		return err
+	}
+	return s.err
 }
 
 func (s *StopwordsFilter) Shutdown() {
 	_ = s.mom.StopConsuming()
 }
 
+// el ack y el append al wal los maneja el MultiBatcher: publica, loggea, fsync y recien ahi ackea.
+// Los abstracts no cambian el estado (solo se filtran y se batchean), asi que solo se loggean los EOF
 func (s *StopwordsFilter) callback(msg middleware.Message, ack func(), nack func()) {
-	if err := s.handleMessage([]byte(msg.Body)); err != nil {
+	if s.err != nil {
+		return // ya fallo: no se ackea, al cerrar la conexion rabbit lo reentrega
+	}
+	data := []byte(msg.Body)
+	op, err := inner.ReadOpcode(data)
+	if err != nil {
 		slog.Error("Handling message", "err", err)
 		nack()
 		return
 	}
 
-	if err := s.batches.Done(ack); err != nil {
-		slog.Error("Flushing join batches", "err", err)
-	}
-}
-
-func (s *StopwordsFilter) handleMessage(data []byte) error {
-	op, err := inner.ReadOpcode(data)
-	if err != nil {
-		return err
-	}
-
+	var entry []byte
 	switch op {
 	case inner.OpAbstract:
 		header, abstract, err := inner.DecodeAbstract(data)
 		if err != nil {
-			return err
+			slog.Error("Handling message", "err", err)
+			nack()
+			return
 		}
-		return s.handleAbstract(header, abstract)
+		s.handleAbstract(header, abstract)
 	case inner.OpEndOfRecords:
-		header, sender, err := inner.DecodeEndOfRecords(data)
+		finished, err := s.apply(data)
 		if err != nil {
-			return err
+			slog.Error("Handling message", "err", err)
+			nack()
+			return
 		}
-		return s.handleEndOfRecords(header, sender)
+		if finished != nil {
+			if err := s.sendEndOfRecords(*finished); err != nil {
+				s.fail(err)
+				return
+			}
+		}
+		entry = data
 	default:
-		return inner.ErrUnexpectedOpcode
+		slog.Error("Handling message", "err", inner.ErrUnexpectedOpcode)
+		nack()
+		return
+	}
+
+	if err := s.batches.Done(ack, entry); err != nil {
+		s.fail(err)
 	}
 }
 
-func (s *StopwordsFilter) handleAbstract(header inner.Header, abstract inner.Abstract) error {
+// fail deja de consumir sin ackear: el nodo muere, el monitor lo levanta y con el Restore sigue
+func (s *StopwordsFilter) fail(err error) {
+	slog.Error("Stopping stopwords", "err", err)
+	s.err = err
+	_ = s.mom.StopConsuming()
+}
+
+// apply aplica un EOF a la barrera del cliente y devuelve su header si con este se completo, nunca manda:
+// lo usa tambien el Restore
+func (s *StopwordsFilter) apply(data []byte) (*inner.Header, error) {
+	header, sender, err := inner.DecodeEndOfRecords(data)
+	if err != nil {
+		return nil, err
+	}
+	filters := s.filterBarrier(header.ClientID)
+	if filters.Finished() {
+		return nil, nil // el cliente ya cerro, EOF repetido o tardio
+	}
+	filters.Add(sender)
+	if !filters.TryFinish() {
+		return nil, nil // faltan filters por terminar
+	}
+	return &header, nil
+}
+
+func (s *StopwordsFilter) handleAbstract(header inner.Header, abstract inner.Abstract) {
 	if s.filterBarrier(header.ClientID).Finished() {
 		slog.Warn("Descartado por cliente cerrado", "client", header.ClientID, "tipo", "abstract", "url", abstract.URL)
-		return nil // el cliente ya cerro, abstract repetido de un filter que se cayo y volvio
+		return // el cliente ya cerro, abstract repetido de un filter que se cayo y volvio
 	}
 	result := words(abstract.Text)
 	s.sendQ5(header, abstract, len(result))
 	s.sendQ4(header, abstract, result)
-	return s.sendToJoin(header, abstract, result)
+	s.sendToJoin(header, abstract, result)
 }
 
 // los articulos de 2021 en adelante van al above average filter, elegido por url;
@@ -240,7 +304,7 @@ func (s *StopwordsFilter) publishWords(routingKey string, batch []inner.Words) e
 
 // la misma palabra de un cliente va siempre a la misma replica del join.
 // Las palabras se juntan en un batch por replica, que sale al llenarse o con el EOF
-func (s *StopwordsFilter) sendToJoin(header inner.Header, abstract inner.Abstract, result []string) error {
+func (s *StopwordsFilter) sendToJoin(header inner.Header, abstract inner.Abstract, result []string) {
 	// se separan las palabras del abstract por join y va un grupo a cada uno
 	byJoin := make(map[string][]string)
 	for _, word := range result {
@@ -250,7 +314,6 @@ func (s *StopwordsFilter) sendToJoin(header inner.Header, abstract inner.Abstrac
 	for routingKey, words := range byJoin {
 		s.joinBatcher.Add(routingKey, inner.LangWordGroup{Header: header, Lang: abstract.Lang, Words: words})
 	}
-	return nil
 }
 
 func (s *StopwordsFilter) publishLangWordGroups(routingKey string, groups []inner.LangWordGroup) error {
@@ -258,15 +321,8 @@ func (s *StopwordsFilter) publishLangWordGroups(routingKey string, groups []inne
 	return s.mom.Publish(s.outputJoinExchange, []string{routingKey}, middleware.Message{Body: string(body)})
 }
 
-func (s *StopwordsFilter) handleEndOfRecords(header inner.Header, sender int) error {
-	filters := s.filterBarrier(header.ClientID)
-	if filters.Finished() {
-		return nil // el cliente ya cerro, EOF repetido o tardio
-	}
-	filters.Add(sender)
-	if !filters.TryFinish() {
-		return nil // faltan filters por terminar
-	}
+// sendEndOfRecords manda el EOF de un cliente que se completo
+func (s *StopwordsFilter) sendEndOfRecords(header inner.Header) error {
 	slog.Info("End of abstracts", "client", header.ClientID)
 
 	// lo que quedo en los batches tiene que llegar antes que el EOF

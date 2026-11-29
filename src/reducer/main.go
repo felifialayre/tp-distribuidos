@@ -23,6 +23,7 @@ func loadConfig() (reducer.Config, error) {
 		SorterAmount:             env.Int("SORTER_AMOUNT"),
 		MomHost:                  env.String("MOM_HOST"),
 		MomPort:                  env.Int("MOM_PORT"),
+		WalPath:                  env.String("WAL_PATH"),
 	}
 	return config, env.Err()
 }

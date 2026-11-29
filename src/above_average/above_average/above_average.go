@@ -7,6 +7,7 @@ import (
 
 	"tp-distribuidos/common/barrier"
 	"tp-distribuidos/common/middleware"
+	"tp-distribuidos/common/persistence"
 	"tp-distribuidos/common/protocol/inner"
 )
 
@@ -29,6 +30,8 @@ type Config struct {
 
 	MomHost string
 	MomPort int
+
+	WalPath string
 }
 
 type clientState struct {
@@ -43,6 +46,14 @@ type AboveAverageFilter struct {
 	stopwordsAmount       int
 	outputGatewayExchange string
 	clients               map[string]*clientState
+	wal                   *persistence.WAL
+	err                   error
+}
+
+// un mensaje a mandar al gateway
+type output struct {
+	gatewayID string
+	body      []byte
 }
 
 func NewAboveAverageFilter(config Config) (*AboveAverageFilter, error) {
@@ -52,14 +63,31 @@ func NewAboveAverageFilter(config Config) (*AboveAverageFilter, error) {
 	if config.OutputGatewayExchange == "" {
 		return nil, errors.New("above average filter needs OUTPUT_GATEWAY_EXCHANGE")
 	}
+	if config.WalPath == "" {
+		return nil, errors.New("above average filter needs WAL_PATH")
+	}
 	f := &AboveAverageFilter{
 		aboveAverageID:        config.AboveAverageID,
 		stopwordsAmount:       config.StopwordsAmount,
 		outputGatewayExchange: config.OutputGatewayExchange,
 		clients:               make(map[string]*clientState),
 	}
+	// en el restore se aplica al estado y la salida se tira: ya se publico antes de loggear
+	wal, err := persistence.OpenWAL(config.WalPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := wal.Restore(func(data []byte) error {
+		_, err := f.apply(data)
+		return err
+	}); err != nil {
+		wal.Close()
+		return nil, err
+	}
+	f.wal = wal
 	mom, err := f.setUpRabbitCommunication(config)
 	if err != nil {
+		wal.Close()
 		return nil, err
 	}
 	f.mom = mom
@@ -91,34 +119,66 @@ func (f *AboveAverageFilter) setUpRabbitCommunication(config Config) (middleware
 }
 
 func (f *AboveAverageFilter) Run() error {
+	defer f.wal.Close()
 	defer f.mom.Close()
-	return f.mom.StartConsuming()
+	if err := f.mom.StartConsuming(); err != nil {
+		return err
+	}
+	return f.err
 }
 
 func (f *AboveAverageFilter) Shutdown() {
 	_ = f.mom.StopConsuming()
 }
 
+// por mensaje: aplicar -> publicar el resultado y el EOF (si con este ya estan los EOF de todos los stopwords y el promedio) -> append -> fsync -> ack
 func (f *AboveAverageFilter) callback(msg middleware.Message, ack func(), nack func()) {
-	if err := f.handleMessage([]byte(msg.Body)); err != nil {
+	if f.err != nil {
+		return // ya fallo: no se ackea, al cerrar la conexion rabbit lo reentrega
+	}
+	data := []byte(msg.Body)
+	outputs, err := f.apply(data)
+	if err != nil {
 		slog.Error("Handling message", "err", err)
 		nack()
+		return
+	}
+	for _, out := range outputs {
+		if err := f.send(out.gatewayID, out.body); err != nil {
+			f.fail(err)
+			return
+		}
+	}
+	if err := f.wal.Append(data); err != nil {
+		f.fail(err)
+		return
+	}
+	if err := f.wal.Sync(); err != nil {
+		f.fail(err)
 		return
 	}
 	ack()
 }
 
-func (f *AboveAverageFilter) handleMessage(data []byte) error {
+// fail deja de consumir sin ackear: el nodo muere, el monitor lo levanta y con el Restore sigue
+func (f *AboveAverageFilter) fail(err error) {
+	slog.Error("Stopping above average filter", "err", err)
+	f.err = err
+	_ = f.mom.StopConsuming()
+}
+
+// apply aplica el mensaje al estado en memoria y devuelve lo que hay que mandar, nunca manda: lo usa tambien el Restore
+func (f *AboveAverageFilter) apply(data []byte) ([]output, error) {
 	op, err := inner.ReadOpcode(data)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	switch op {
 	case inner.OpQ5Articles:
 		batch, err := inner.DecodeQ5Articles(data)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		// viene un batch de articulos, pueden ser de distintos clientes
 		for _, a := range batch {
@@ -129,37 +189,37 @@ func (f *AboveAverageFilter) handleMessage(data []byte) error {
 			}
 			state.articles = append(state.articles, a.Article)
 		}
-		return nil
+		return nil, nil
 	case inner.OpEndOfRecords:
 		header, sender, err := inner.DecodeEndOfRecords(data)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		state := f.client(header.ClientID)
 		if state.stopwords.Finished() {
-			return nil // el cliente ya cerro, mensaje repetido/diferido
+			return nil, nil // el cliente ya cerro, mensaje repetido/diferido
 		}
 		state.stopwords.Add(sender)
-		return f.tryFilter(header)
+		return f.tryFilter(header), nil
 	case inner.OpAverage:
 		header, average, err := inner.DecodeAverage(data)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		state := f.client(header.ClientID)
 		if state.stopwords.Finished() {
-			return nil // el cliente ya cerro, promedio repetido o tardio
+			return nil, nil // el cliente ya cerro, promedio repetido o tardio
 		}
 		state.average = &average // asignar el mismo promedio dos veces no cambia nada
-		return f.tryFilter(header)
+		return f.tryFilter(header), nil
 	default:
-		return inner.ErrUnexpectedOpcode
+		return nil, inner.ErrUnexpectedOpcode
 	}
 }
 
 // filtra recien cuando tiene los articulos de todas las replicas de stopwords y el promedio,
-// lleguen en el orden que lleguen
-func (f *AboveAverageFilter) tryFilter(header inner.Header) error {
+// lleguen en el orden que lleguen. Devuelve el resultado en chunks y el EOF para el gateway
+func (f *AboveAverageFilter) tryFilter(header inner.Header) []output {
 	state := f.client(header.ClientID)
 	if !state.stopwords.Complete() || state.average == nil {
 		return nil
@@ -177,14 +237,13 @@ func (f *AboveAverageFilter) tryFilter(header inner.Header) error {
 	slog.Info("Q5 filtered", "client", header.ClientID, "articles", len(state.articles), "above", len(above))
 	state.articles = nil
 
+	var outputs []output
 	for len(above) > 0 {
 		chunk := above[:min(len(above), maxArticlesPerMessage)]
 		above = above[len(chunk):]
-		if err := f.send(header.GatewayID, inner.EncodeQ5Result(header, chunk)); err != nil {
-			return err
-		}
+		outputs = append(outputs, output{gatewayID: header.GatewayID, body: inner.EncodeQ5Result(header, chunk)})
 	}
-	return f.send(header.GatewayID, inner.EncodeEndOfResults(header, inner.Q5, f.aboveAverageID))
+	return append(outputs, output{gatewayID: header.GatewayID, body: inner.EncodeEndOfResults(header, inner.Q5, f.aboveAverageID)})
 }
 
 func (f *AboveAverageFilter) client(clientID string) *clientState {

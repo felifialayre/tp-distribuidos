@@ -8,6 +8,7 @@ import (
 	"tp-distribuidos/common/barrier"
 	"tp-distribuidos/common/batch"
 	"tp-distribuidos/common/middleware"
+	"tp-distribuidos/common/persistence"
 	"tp-distribuidos/common/protocol/inner"
 )
 
@@ -26,6 +27,8 @@ type Config struct {
 
 	MomHost string
 	MomPort int
+
+	WalPath string
 }
 
 // idiomas en los que ya se vio una palabra
@@ -40,6 +43,18 @@ type clientState struct {
 	stopwords *barrier.Barrier
 }
 
+// una palabra que ya aparecio en ingles y en frances, lista para mandar al gateway
+type q3Word struct {
+	header inner.Header
+	word   string
+}
+
+// lo que hay que mandar despues de aplicar un mensaje, el apply nunca manda
+type output struct {
+	words []q3Word      // van al batcher
+	eof   *inner.Header // se completo la barrera: flush y EndOfResults
+}
+
 type Join struct {
 	mom                   middleware.MultiRabbitMiddleware
 	joinID                int // con el que firma los EndOfResults que emite
@@ -50,6 +65,8 @@ type Join struct {
 	gatewayBatcher *batch.Batcher[inner.Header, string]
 	batches        *batch.MultiBatcher // maneja cuando mandar y los acks
 	clients        map[string]*clientState
+	wal            *persistence.WAL
+	err            error // si fallo un publish o el wal el nodo tiene que morir sin ackear nada mas
 }
 
 func NewJoin(config Config) (*Join, error) {
@@ -62,19 +79,36 @@ func NewJoin(config Config) (*Join, error) {
 	if config.BatchBytes < 1 {
 		return nil, errors.New("join needs BATCH_BYTES")
 	}
+	if config.WalPath == "" {
+		return nil, errors.New("join needs WAL_PATH")
+	}
 	j := &Join{
 		joinID:                config.JoinID,
 		stopwordsAmount:       config.StopwordsAmount,
 		outputGatewayExchange: config.OutputGatewayExchange,
 		clients:               make(map[string]*clientState),
 	}
+	wal, err := persistence.OpenWAL(config.WalPath)
+	if err != nil {
+		return nil, err
+	}
+	// en el restore se aplica al estado y la salida se tira: ya se publico antes de loggear
+	if err := wal.Restore(func(data []byte) error {
+		_, err := j.apply(data)
+		return err
+	}); err != nil {
+		wal.Close()
+		return nil, err
+	}
+	j.wal = wal
 	mom, err := j.setUpRabbitCommunication(config)
 	if err != nil {
+		wal.Close()
 		return nil, err
 	}
 	j.mom = mom
 	j.gatewayBatcher = batch.NewBatcher(config.BatchBytes, inner.Q3WordSize, j.publishQ3Result)
-	j.batches = batch.NewMultiBatcher(middleware.DefaultPrefetch, j.gatewayBatcher)
+	j.batches = batch.NewMultiBatcher(middleware.DefaultPrefetch, wal, j.gatewayBatcher)
 	return j, nil
 }
 
@@ -99,57 +133,90 @@ func (j *Join) setUpRabbitCommunication(config Config) (middleware.MultiRabbitMi
 }
 
 func (j *Join) Run() error {
+	defer j.wal.Close()
 	defer j.mom.Close()
-	return j.mom.StartConsuming()
+	if err := j.mom.StartConsuming(); err != nil {
+		return err
+	}
+	return j.err
 }
 
 func (j *Join) Shutdown() {
 	_ = j.mom.StopConsuming()
 }
 
+// el ack y el append al wal los maneja el MultiBatcher: publica, loggea, fsync y recien ahi ackea
 func (j *Join) callback(msg middleware.Message, ack func(), nack func()) {
-	if err := j.handleMessage([]byte(msg.Body)); err != nil {
+	if j.err != nil {
+		return // ya fallo: no se ackea, al cerrar la conexion rabbit lo reentrega
+	}
+	data := []byte(msg.Body)
+	out, err := j.apply(data)
+	if err != nil {
 		slog.Error("Handling message", "err", err)
 		nack()
 		return
 	}
-
-	if err := j.batches.Done(ack); err != nil {
-		slog.Error("Flushing gateway batches", "err", err)
+	for _, w := range out.words {
+		j.gatewayBatcher.Add(w.header, w.word)
+	}
+	if out.eof != nil {
+		// las palabras que quedaron en los batches tienen que llegar al gateway antes que el EOF
+		if err := j.batches.FlushAll(); err != nil {
+			j.fail(err)
+			return
+		}
+		if err := j.send(out.eof.GatewayID, inner.EncodeEndOfResults(*out.eof, inner.Q3, j.joinID)); err != nil {
+			j.fail(err)
+			return
+		}
+	}
+	if err := j.batches.Done(ack, data); err != nil {
+		j.fail(err)
 	}
 }
 
-func (j *Join) handleMessage(data []byte) error {
+// fail deja de consumir sin ackear: el nodo muere, el monitor lo levanta y con el Restore sigue
+func (j *Join) fail(err error) {
+	slog.Error("Stopping join", "err", err)
+	j.err = err
+	_ = j.mom.StopConsuming()
+}
+
+// apply aplica el mensaje al estado en memoria y devuelve lo que hay que mandar, nunca manda: lo usa tambien el Restore
+func (j *Join) apply(data []byte) (output, error) {
 	op, err := inner.ReadOpcode(data)
 	if err != nil {
-		return err
+		return output{}, err
 	}
 
 	switch op {
 	case inner.OpLangWordGroups:
 		groups, err := inner.DecodeLangWordGroups(data)
 		if err != nil {
-			return err
+			return output{}, err
 		}
+		var out output
 		for _, group := range groups {
-			if err := j.handleLangWords(group); err != nil {
-				return err
-			}
+			out.words = append(out.words, j.handleLangWords(group)...)
 		}
-		return nil
+		return out, nil
 	case inner.OpEndOfRecords:
 		header, sender, err := inner.DecodeEndOfRecords(data)
 		if err != nil {
-			return err
+			return output{}, err
 		}
-		return j.handleEndOfRecords(header, sender)
+		if j.handleEndOfRecords(header, sender) {
+			return output{eof: &header}, nil
+		}
+		return output{}, nil
 	default:
-		return inner.ErrUnexpectedOpcode
+		return output{}, inner.ErrUnexpectedOpcode
 	}
 }
 
-// handleLangWords anota el idioma de cada palabra y manda las que ya aparecieron en ingles y en frances
-func (j *Join) handleLangWords(group inner.LangWordGroup) error {
+// handleLangWords anota el idioma de cada palabra y devuelve las que ya aparecieron en ingles y en frances
+func (j *Join) handleLangWords(group inner.LangWordGroup) []q3Word {
 	header := group.Header
 	if group.Lang != "en" && group.Lang != "fr" {
 		return nil
@@ -160,6 +227,7 @@ func (j *Join) handleLangWords(group inner.LangWordGroup) error {
 		return nil // el cliente ya cerro, palabras repetidas de un stopwords que se cayo y volvio
 	}
 
+	var ready []q3Word
 	for _, word := range group.Words {
 		seen := state.words[word]
 		if group.Lang == "en" {
@@ -169,32 +237,29 @@ func (j *Join) handleLangWords(group inner.LangWordGroup) error {
 		}
 		if seen.en && seen.fr && !seen.sent {
 			seen.sent = true
-			j.gatewayBatcher.Add(header, word)
+			ready = append(ready, q3Word{header: header, word: word})
 		}
 		state.words[word] = seen
 	}
-	return nil
+	return ready
 }
 
 func (j *Join) publishQ3Result(header inner.Header, words []string) error {
 	return j.send(header.GatewayID, inner.EncodeQ3Result(header, inner.Q3Result{Words: words}))
 }
 
-func (j *Join) handleEndOfRecords(header inner.Header, sender int) error {
+// handleEndOfRecords devuelve true si con este EOF se completo el cliente
+func (j *Join) handleEndOfRecords(header inner.Header, sender int) bool {
 	state := j.client(header.ClientID)
 	if state.stopwords.Finished() {
-		return nil // el cliente ya cerro, EOF repetido o tardio
+		return false // el cliente ya cerro, EOF repetido o tardio
 	}
 	state.stopwords.Add(sender)
 	if !state.stopwords.TryFinish() {
-		return nil // faltan replicas de stopwords por terminar
+		return false // faltan replicas de stopwords por terminar
 	}
 	state.words = nil
-	// las palabras que quedaron en los batches tienen que llegar al gateway antes que el EOF
-	if err := j.batches.FlushAll(); err != nil {
-		return err
-	}
-	return j.send(header.GatewayID, inner.EncodeEndOfResults(header, inner.Q3, j.joinID))
+	return true
 }
 
 func (j *Join) client(clientID string) *clientState {

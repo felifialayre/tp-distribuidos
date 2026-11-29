@@ -8,6 +8,7 @@ import (
 
 	"tp-distribuidos/common/barrier"
 	"tp-distribuidos/common/middleware"
+	"tp-distribuidos/common/persistence"
 	"tp-distribuidos/common/protocol/inner"
 	"tp-distribuidos/common/ranking"
 )
@@ -28,6 +29,8 @@ type Config struct {
 
 	MomHost string
 	MomPort int
+
+	WalPath string
 }
 
 type clientState struct {
@@ -42,6 +45,14 @@ type Reducer struct {
 	outputExchange    string
 	sorterKeys        []string
 	clients           map[string]*clientState
+	wal               *persistence.WAL
+	err               error
+}
+
+// un mensaje a mandar al sorter
+type output struct {
+	key  []string
+	body []byte
 }
 
 func NewReducer(config Config) (*Reducer, error) {
@@ -55,8 +66,22 @@ func NewReducer(config Config) (*Reducer, error) {
 		sorterKeys:        keys(config.SorterPrefix, config.SorterAmount),
 		clients:           make(map[string]*clientState),
 	}
+	// en el restore se aplica al estado y la salida se tira: ya se publico antes de loggear
+	wal, err := persistence.OpenWAL(config.WalPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := wal.Restore(func(data []byte) error {
+		_, err := r.apply(data)
+		return err
+	}); err != nil {
+		wal.Close()
+		return nil, err
+	}
+	r.wal = wal
 	mom, err := r.setUpRabbitCommunication(config)
 	if err != nil {
+		wal.Close()
 		return nil, err
 	}
 	r.mom = mom
@@ -66,6 +91,9 @@ func NewReducer(config Config) (*Reducer, error) {
 func validateConfig(config Config) error {
 	if config.AccumulatorAmount < 1 {
 		return errors.New("reducer needs ACCUMULATOR_AMOUNT")
+	}
+	if config.WalPath == "" {
+		return errors.New("reducer needs WAL_PATH")
 	}
 	if config.OutputSorterExchange == "" || config.SorterPrefix == "" || config.SorterAmount < 1 {
 		return errors.New("reducer needs OUTPUT_SORTER_EXCHANGE, SORTER_PREFIX and SORTER_AMOUNT")
@@ -102,45 +130,77 @@ func keys(prefix string, amount int) []string {
 }
 
 func (r *Reducer) Run() error {
+	defer r.wal.Close()
 	defer r.mom.Close()
-	return r.mom.StartConsuming()
+	if err := r.mom.StartConsuming(); err != nil {
+		return err
+	}
+	return r.err
 }
 
 func (r *Reducer) Shutdown() {
 	_ = r.mom.StopConsuming()
 }
 
+// por mensaje: aplicar -> publicar el top y el EOF (si con este llegaron los EOF de todos los accumulators) -> append -> fsync -> ack
 func (r *Reducer) callback(msg middleware.Message, ack func(), nack func()) {
-	if err := r.handleMessage([]byte(msg.Body)); err != nil {
+	if r.err != nil {
+		return // ya fallo: no se ackea, al cerrar la conexion rabbit lo reentrega
+	}
+	data := []byte(msg.Body)
+	outputs, err := r.apply(data)
+	if err != nil {
 		slog.Error("Handling message", "err", err)
 		nack()
+		return
+	}
+	for _, out := range outputs {
+		if err := r.mom.Publish(r.outputExchange, out.key, middleware.Message{Body: string(out.body)}); err != nil {
+			r.fail(err)
+			return
+		}
+	}
+	if err := r.wal.Append(data); err != nil {
+		r.fail(err)
+		return
+	}
+	if err := r.wal.Sync(); err != nil {
+		r.fail(err)
 		return
 	}
 	ack()
 }
 
-func (r *Reducer) handleMessage(data []byte) error {
+// fail deja de consumir sin ackear: el nodo muere, el monitor lo levanta y con el Restore sigue
+func (r *Reducer) fail(err error) {
+	slog.Error("Stopping reducer", "err", err)
+	r.err = err
+	_ = r.mom.StopConsuming()
+}
+
+// apply aplica el mensaje al estado en memoria y devuelve lo que hay que mandar, nunca manda: lo usa tambien el Restore
+func (r *Reducer) apply(data []byte) ([]output, error) {
 	op, err := inner.ReadOpcode(data)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	switch op {
 	case inner.OpWordCounts:
 		header, counts, err := inner.DecodeWordCounts(data)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		r.handleWordCounts(header, counts)
-		return nil
+		return nil, nil
 	case inner.OpEndOfRecords:
 		header, sender, err := inner.DecodeEndOfRecords(data)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		return r.handleEndOfRecords(header, sender)
+		return r.handleEndOfRecords(header, sender), nil
 	default:
-		return inner.ErrUnexpectedOpcode
+		return nil, inner.ErrUnexpectedOpcode
 	}
 }
 
@@ -155,7 +215,8 @@ func (r *Reducer) handleWordCounts(header inner.Header, counts []inner.WordCount
 	}
 }
 
-func (r *Reducer) handleEndOfRecords(header inner.Header, sender int) error {
+// handleEndOfRecords devuelve el top parcial y el EOF para el sorter si con este EOF se completo el cliente
+func (r *Reducer) handleEndOfRecords(header inner.Header, sender int) []output {
 	state := r.client(header.ClientID)
 	if state.accumulators.Finished() {
 		return nil // el cliente ya cerro, EOF repetido o tardio
@@ -173,14 +234,11 @@ func (r *Reducer) handleEndOfRecords(header inner.Header, sender int) error {
 	state.counts = nil // ya no hace falta, queda solo la barrera
 
 	key := []string{r.sorterKeys[crc32.ChecksumIEEE([]byte(header.ClientID))%uint32(len(r.sorterKeys))]}
+	var outputs []output
 	if items := top.Items(); len(items) > 0 {
-		body := inner.EncodeWordCounts(header, items)
-		if err := r.mom.Publish(r.outputExchange, key, middleware.Message{Body: string(body)}); err != nil {
-			return err
-		}
+		outputs = append(outputs, output{key: key, body: inner.EncodeWordCounts(header, items)})
 	}
-	eof := middleware.Message{Body: string(inner.EncodeEndOfRecords(header, r.reducerID))}
-	return r.mom.Publish(r.outputExchange, key, eof)
+	return append(outputs, output{key: key, body: inner.EncodeEndOfRecords(header, r.reducerID)})
 }
 
 func (r *Reducer) client(clientID string) *clientState {

@@ -7,6 +7,7 @@ import (
 
 	"tp-distribuidos/common/barrier"
 	"tp-distribuidos/common/middleware"
+	"tp-distribuidos/common/persistence"
 	"tp-distribuidos/common/protocol/inner"
 	"tp-distribuidos/common/ranking"
 )
@@ -25,6 +26,8 @@ type Config struct {
 
 	MomHost string
 	MomPort int
+
+	WalPath string
 }
 
 type clientState struct {
@@ -38,6 +41,14 @@ type Sorter struct {
 	reducerAmount int
 	outputGateway string
 	clients       map[string]*clientState
+	wal           *persistence.WAL
+	err           error // si fallo el wal o un publish: deja de procesar y ackear, Run lo devuelve y el nodo muere
+}
+
+// un mensaje a mandar al gateway
+type output struct {
+	gatewayID string
+	body      []byte
 }
 
 func NewSorter(config Config) (*Sorter, error) {
@@ -47,14 +58,31 @@ func NewSorter(config Config) (*Sorter, error) {
 	if config.OutputGatewayExchange == "" {
 		return nil, errors.New("sorter needs OUTPUT_GATEWAY_EXCHANGE")
 	}
+	if config.WalPath == "" {
+		return nil, errors.New("sorter needs WAL_PATH")
+	}
 	s := &Sorter{
 		sorterID:      config.SorterID,
 		reducerAmount: config.ReducerAmount,
 		outputGateway: config.OutputGatewayExchange,
 		clients:       make(map[string]*clientState),
 	}
+	// en el restore se aplica al estado y la salida se tira: ya se publico antes de loggear
+	wal, err := persistence.OpenWAL(config.WalPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := wal.Restore(func(data []byte) error {
+		_, err := s.apply(data)
+		return err
+	}); err != nil {
+		wal.Close()
+		return nil, err
+	}
+	s.wal = wal
 	mom, err := s.setUpRabbitCommunication(config)
 	if err != nil {
+		wal.Close()
 		return nil, err
 	}
 	s.mom = mom
@@ -82,45 +110,77 @@ func (s *Sorter) setUpRabbitCommunication(config Config) (middleware.MultiRabbit
 }
 
 func (s *Sorter) Run() error {
+	defer s.wal.Close()
 	defer s.mom.Close()
-	return s.mom.StartConsuming()
+	if err := s.mom.StartConsuming(); err != nil {
+		return err
+	}
+	return s.err
 }
 
 func (s *Sorter) Shutdown() {
 	_ = s.mom.StopConsuming()
 }
 
+// por mensaje: aplicar -> publicar el top y el EOF (si con este llegaron los EOF de todos los reducers) -> append -> fsync -> ack
 func (s *Sorter) callback(msg middleware.Message, ack func(), nack func()) {
-	if err := s.handleMessage([]byte(msg.Body)); err != nil {
+	if s.err != nil {
+		return // ya fallo: no se ackea, al cerrar la conexion rabbit lo reentrega
+	}
+	data := []byte(msg.Body)
+	outputs, err := s.apply(data)
+	if err != nil {
 		slog.Error("Handling message", "err", err)
 		nack()
+		return
+	}
+	for _, out := range outputs {
+		if err := s.send(out.gatewayID, out.body); err != nil {
+			s.fail(err)
+			return
+		}
+	}
+	if err := s.wal.Append(data); err != nil {
+		s.fail(err)
+		return
+	}
+	if err := s.wal.Sync(); err != nil {
+		s.fail(err)
 		return
 	}
 	ack()
 }
 
-func (s *Sorter) handleMessage(data []byte) error {
+// fail deja de consumir sin ackear: el nodo muere, el monitor lo levanta y con el Restore sigue
+func (s *Sorter) fail(err error) {
+	slog.Error("Stopping sorter", "err", err)
+	s.err = err
+	_ = s.mom.StopConsuming()
+}
+
+// apply aplica el mensaje al estado en memoria y devuelve lo que hay que mandar, nunca manda: lo usa tambien el Restore
+func (s *Sorter) apply(data []byte) ([]output, error) {
 	op, err := inner.ReadOpcode(data)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	switch op {
 	case inner.OpWordCounts:
 		header, counts, err := inner.DecodeWordCounts(data)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		s.handleWordCounts(header, counts)
-		return nil
+		return nil, nil
 	case inner.OpEndOfRecords:
 		header, sender, err := inner.DecodeEndOfRecords(data)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		return s.handleEndOfRecords(header, sender)
+		return s.handleEndOfRecords(header, sender), nil
 	default:
-		return inner.ErrUnexpectedOpcode
+		return nil, inner.ErrUnexpectedOpcode
 	}
 }
 
@@ -135,7 +195,8 @@ func (s *Sorter) handleWordCounts(header inner.Header, counts []inner.WordCount)
 	}
 }
 
-func (s *Sorter) handleEndOfRecords(header inner.Header, sender int) error {
+// handleEndOfRecords devuelve el top y el EOF para el gateway si con este EOF se completo el cliente
+func (s *Sorter) handleEndOfRecords(header inner.Header, sender int) []output {
 	state := s.client(header.ClientID)
 	if state.reducers.Finished() {
 		return nil // el cliente ya cerro, EOF repetido o tardio
@@ -148,12 +209,11 @@ func (s *Sorter) handleEndOfRecords(header inner.Header, sender int) error {
 
 	items := state.top.Items()
 	state.top = nil // ya no hace falta, queda solo la barrera
+	var outputs []output
 	if len(items) > 0 {
-		if err := s.send(header.GatewayID, inner.EncodeQ4Result(header, items)); err != nil {
-			return err
-		}
+		outputs = append(outputs, output{gatewayID: header.GatewayID, body: inner.EncodeQ4Result(header, items)})
 	}
-	return s.send(header.GatewayID, inner.EncodeEndOfResults(header, inner.Q4, s.sorterID))
+	return append(outputs, output{gatewayID: header.GatewayID, body: inner.EncodeEndOfResults(header, inner.Q4, s.sorterID)})
 }
 
 func (s *Sorter) client(clientID string) *clientState {

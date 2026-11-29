@@ -110,6 +110,7 @@ services:
       BATCH_BYTES: "524288"
       MOM_HOST: rabbitmq
       MOM_PORT: "5672"
+      WAL_PATH: /data/wal
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -129,6 +130,7 @@ services:
       BATCH_BYTES: "524288"
       MOM_HOST: rabbitmq
       MOM_PORT: "5672"
+      WAL_PATH: /data/wal
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -152,6 +154,7 @@ services:
       JOIN_AVERAGE_AMOUNT: "{{$.JoinAverage}}"
       MOM_HOST: rabbitmq
       MOM_PORT: "5672"
+      WAL_PATH: /data/wal
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -172,6 +175,7 @@ services:
       SORTER_AMOUNT: "{{$.Sorter}}"
       MOM_HOST: rabbitmq
       MOM_PORT: "5672"
+      WAL_PATH: /data/wal
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -190,6 +194,7 @@ services:
       OUTPUT_GATEWAY_EXCHANGE: results
       MOM_HOST: rabbitmq
       MOM_PORT: "5672"
+      WAL_PATH: /data/wal
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -210,6 +215,7 @@ services:
       ABOVE_AVERAGE_AMOUNT: "{{$.AboveAverage}}"
       MOM_HOST: rabbitmq
       MOM_PORT: "5672"
+      WAL_PATH: /data/wal
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -229,6 +235,7 @@ services:
       OUTPUT_GATEWAY_EXCHANGE: results
       MOM_HOST: rabbitmq
       MOM_PORT: "5672"
+      WAL_PATH: /data/wal
     depends_on:
       rabbitmq:
         condition: service_healthy

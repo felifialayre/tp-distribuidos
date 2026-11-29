@@ -8,6 +8,7 @@ import (
 
 	"tp-distribuidos/common/barrier"
 	"tp-distribuidos/common/middleware"
+	"tp-distribuidos/common/persistence"
 	"tp-distribuidos/common/protocol/inner"
 )
 
@@ -27,6 +28,8 @@ type Config struct {
 
 	MomHost string
 	MomPort int
+
+	WalPath string
 }
 
 // Los parciales se guardan uno por accumulator y se suman al completarse, en vez de
@@ -43,6 +46,8 @@ type JoinAverage struct {
 	outputExchange    string
 	aboveAverageKeys  []string
 	clients           map[string]*clientState
+	wal               *persistence.WAL
+	err               error
 }
 
 func NewJoinAverage(config Config) (*JoinAverage, error) {
@@ -55,8 +60,22 @@ func NewJoinAverage(config Config) (*JoinAverage, error) {
 		aboveAverageKeys:  keys(config.AboveAveragePrefix, config.AboveAverageAmount),
 		clients:           make(map[string]*clientState),
 	}
+	// el estado se reconstruye antes de consumir: se reaplican los mensajes del wal sin publicar nada
+	wal, err := persistence.OpenWAL(config.WalPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := wal.Restore(func(data []byte) error {
+		_, err := j.apply(data)
+		return err
+	}); err != nil {
+		wal.Close()
+		return nil, err
+	}
+	j.wal = wal
 	mom, err := j.setUpRabbitCommunication(config)
 	if err != nil {
+		wal.Close()
 		return nil, err
 	}
 	j.mom = mom
@@ -66,6 +85,9 @@ func NewJoinAverage(config Config) (*JoinAverage, error) {
 func validateConfig(config Config) error {
 	if config.AccumulatorAmount < 1 {
 		return errors.New("join average needs ACCUMULATOR_AMOUNT")
+	}
+	if config.WalPath == "" {
+		return errors.New("join average needs WAL_PATH")
 	}
 	if config.OutputAboveAverageExchange == "" || config.AboveAveragePrefix == "" || config.AboveAverageAmount < 1 {
 		return errors.New("join average needs OUTPUT_ABOVE_AVERAGE_EXCHANGE, ABOVE_AVERAGE_PREFIX and ABOVE_AVERAGE_AMOUNT")
@@ -102,40 +124,73 @@ func keys(prefix string, amount int) []string {
 }
 
 func (j *JoinAverage) Run() error {
+	defer j.wal.Close()
 	defer j.mom.Close()
-	return j.mom.StartConsuming()
+	if err := j.mom.StartConsuming(); err != nil {
+		return err
+	}
+	return j.err
 }
 
 func (j *JoinAverage) Shutdown() {
 	_ = j.mom.StopConsuming()
 }
 
+// por mensaje: aplicar -> publicar (si completo) -> append -> fsync -> ack.
 func (j *JoinAverage) callback(msg middleware.Message, ack func(), nack func()) {
-	if err := j.handleMessage([]byte(msg.Body)); err != nil {
+	if j.err != nil {
+		return // el wal fallo: no se ackea, al cerrar la conexion rabbit lo reentrega
+	}
+	data := []byte(msg.Body)
+	body, err := j.apply(data)
+	if err != nil {
 		slog.Error("Handling message", "err", err)
 		nack()
+		return
+	}
+	if body != nil {
+		if err := j.mom.Publish(j.outputExchange, j.aboveAverageKeys, middleware.Message{Body: string(body)}); err != nil {
+			j.fail(err)
+			return
+		}
+	}
+	if err := j.wal.Append(data); err != nil {
+		j.fail(err)
+		return
+	}
+	if err := j.wal.Sync(); err != nil {
+		j.fail(err)
 		return
 	}
 	ack()
 }
 
-func (j *JoinAverage) handleMessage(data []byte) error {
+// fail deja de consumir sin ackear: el nodo muere, el monitor lo levanta y con el Restore sigue
+func (j *JoinAverage) fail(err error) {
+	slog.Error("Stopping join average", "err", err)
+	j.err = err
+	_ = j.mom.StopConsuming()
+}
+
+// apply aplica el mensaje al estado en memoria. Si con este se completa el cliente devuelve
+// el promedio a publicar, nunca publica: lo usa tambien el Restore
+func (j *JoinAverage) apply(data []byte) ([]byte, error) {
 	op, err := inner.ReadOpcode(data)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if op != inner.OpPartialAverage {
-		return inner.ErrUnexpectedOpcode
+		return nil, inner.ErrUnexpectedOpcode
 	}
 	header, partial, sender, err := inner.DecodePartialAverage(data)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return j.handlePartialAverage(header, partial, sender)
+	return j.handlePartialAverage(header, partial, sender), nil
 }
 
-// guarda el parcial de un accumulator; con los de todos manda el total a los above average filters
-func (j *JoinAverage) handlePartialAverage(header inner.Header, partial inner.PartialAverage, sender int) error {
+// guarda el parcial de un accumulator; con los de todos devuelve el total para los above average filters
+func (j *JoinAverage) handlePartialAverage(header inner.Header, partial inner.PartialAverage, sender int) []byte {
 	state, ok := j.clients[header.ClientID]
 	if !ok {
 		state = &clientState{
@@ -167,6 +222,5 @@ func (j *JoinAverage) handlePartialAverage(header inner.Header, partial inner.Pa
 	}
 	slog.Info("Average ready", "client", header.ClientID, "average", average.Value, "abstracts", abstracts)
 
-	body := inner.EncodeAverage(header, average)
-	return j.mom.Publish(j.outputExchange, j.aboveAverageKeys, middleware.Message{Body: string(body)})
+	return inner.EncodeAverage(header, average)
 }

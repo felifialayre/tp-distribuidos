@@ -23,6 +23,7 @@ func loadConfig() (join_average.Config, error) {
 		AboveAverageAmount:         env.Int("ABOVE_AVERAGE_AMOUNT"),
 		MomHost:                    env.String("MOM_HOST"),
 		MomPort:                    env.Int("MOM_PORT"),
+		WalPath:                    env.String("WAL_PATH"),
 	}
 	return config, env.Err()
 }

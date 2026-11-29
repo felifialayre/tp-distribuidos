@@ -53,6 +53,11 @@ func loadConfig() (join.Config, error) {
 		return join.Config{}, errors.New("MOM_PORT environment variable is required and must be a number")
 	}
 
+	walPath := os.Getenv("WAL_PATH")
+	if walPath == "" {
+		return join.Config{}, errors.New("WAL_PATH environment variable is required")
+	}
+
 	return join.Config{
 		InputStopwordsExchange: inputStopwordsExchange,
 		JoinPrefix:             joinPrefix,
@@ -62,6 +67,7 @@ func loadConfig() (join.Config, error) {
 		BatchBytes:             batchBytes,
 		MomHost:                momHost,
 		MomPort:                momPort,
+		WalPath:                walPath,
 	}, nil
 }
 

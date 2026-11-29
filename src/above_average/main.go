@@ -22,6 +22,7 @@ func loadConfig() (above_average.Config, error) {
 		OutputGatewayExchange:  env.String("OUTPUT_GATEWAY_EXCHANGE"),
 		MomHost:                env.String("MOM_HOST"),
 		MomPort:                env.Int("MOM_PORT"),
+		WalPath:                env.String("WAL_PATH"),
 	}
 	return config, env.Err()
 }

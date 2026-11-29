@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"hash/crc32"
 	"log/slog"
+	"slices"
 	"time"
 
 	"tp-distribuidos/common/barrier"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/parquet_row"
+	"tp-distribuidos/common/persistence"
 	"tp-distribuidos/common/protocol/inner"
 )
 
@@ -40,6 +42,8 @@ type Config struct {
 
 	MomHost string
 	MomPort int
+
+	WalPath string
 }
 
 type clientState struct {
@@ -57,6 +61,15 @@ type Accumulator struct {
 	joinAverageExchange string
 	joinAverageKeys     []string
 	clients             map[string]*clientState
+	wal                 *persistence.WAL
+	err                 error
+}
+
+// un mensaje a mandar, a los reducers o al join average
+type output struct {
+	exchange string
+	keys     []string
+	body     []byte
 }
 
 func NewAccumulator(config Config) (*Accumulator, error) {
@@ -72,8 +85,22 @@ func NewAccumulator(config Config) (*Accumulator, error) {
 		joinAverageKeys:     keys(config.JoinAveragePrefix, config.JoinAverageAmount),
 		clients:             make(map[string]*clientState),
 	}
+	// en el restore se aplica al estado y la salida se tira: ya se publico antes de loggear
+	wal, err := persistence.OpenWAL(config.WalPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := wal.Restore(func(data []byte) error {
+		_, err := a.apply(data)
+		return err
+	}); err != nil {
+		wal.Close()
+		return nil, err
+	}
+	a.wal = wal
 	mom, err := a.setUpRabbitCommunication(config)
 	if err != nil {
+		wal.Close()
 		return nil, err
 	}
 	a.mom = mom
@@ -83,6 +110,9 @@ func NewAccumulator(config Config) (*Accumulator, error) {
 func validateConfig(config Config) error {
 	if config.StopwordsAmount < 1 {
 		return errors.New("accumulator needs STOPWORDS_AMOUNT")
+	}
+	if config.WalPath == "" {
+		return errors.New("accumulator needs WAL_PATH")
 	}
 	if config.OutputReducerExchange == "" || config.ReducerPrefix == "" || config.ReducerAmount < 1 {
 		return errors.New("accumulator needs OUTPUT_REDUCER_EXCHANGE, REDUCER_PREFIX and REDUCER_AMOUNT")
@@ -126,47 +156,79 @@ func keys(prefix string, amount int) []string {
 }
 
 func (a *Accumulator) Run() error {
+	defer a.wal.Close()
 	defer a.mom.Close()
-	return a.mom.StartConsuming()
+	if err := a.mom.StartConsuming(); err != nil {
+		return err
+	}
+	return a.err
 }
 
 func (a *Accumulator) Shutdown() {
 	_ = a.mom.StopConsuming()
 }
 
+// por mensaje: aplicar -> publicar conteos, EOF y parcial (si con este llegaron los EOF de todos los stopwords) -> append -> fsync -> ack
 func (a *Accumulator) callback(msg middleware.Message, ack func(), nack func()) {
-	if err := a.handleMessage([]byte(msg.Body)); err != nil {
+	if a.err != nil {
+		return // ya fallo: no se ackea, al cerrar la conexion rabbit lo reentrega
+	}
+	data := []byte(msg.Body)
+	outputs, err := a.apply(data)
+	if err != nil {
 		slog.Error("Handling message", "err", err)
 		nack()
+		return
+	}
+	for _, out := range outputs {
+		if err := a.mom.Publish(out.exchange, out.keys, middleware.Message{Body: string(out.body)}); err != nil {
+			a.fail(err)
+			return
+		}
+	}
+	if err := a.wal.Append(data); err != nil {
+		a.fail(err)
+		return
+	}
+	if err := a.wal.Sync(); err != nil {
+		a.fail(err)
 		return
 	}
 	ack()
 }
 
-func (a *Accumulator) handleMessage(data []byte) error {
+// fail deja de consumir sin ackear: el nodo muere, el monitor lo levanta y con el Restore sigue
+func (a *Accumulator) fail(err error) {
+	slog.Error("Stopping accumulator", "err", err)
+	a.err = err
+	_ = a.mom.StopConsuming()
+}
+
+// apply aplica el mensaje al estado en memoria y devuelve lo que hay que mandar, nunca manda: lo usa tambien el Restore
+func (a *Accumulator) apply(data []byte) ([]output, error) {
 	op, err := inner.ReadOpcode(data)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	switch op {
 	case inner.OpWords:
 		batch, err := inner.DecodeWords(data)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for _, words := range batch {
 			a.handleWords(words)
 		}
-		return nil
+		return nil, nil
 	case inner.OpEndOfRecords:
 		header, sender, err := inner.DecodeEndOfRecords(data)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		return a.handleEndOfRecords(header, sender)
+		return a.handleEndOfRecords(header, sender), nil
 	default:
-		return inner.ErrUnexpectedOpcode
+		return nil, inner.ErrUnexpectedOpcode
 	}
 }
 
@@ -188,7 +250,9 @@ func (a *Accumulator) handleWords(words inner.Words) {
 	}
 }
 
-func (a *Accumulator) handleEndOfRecords(header inner.Header, sender int) error {
+// handleEndOfRecords devuelve los conteos, el EOF para los reducers y el parcial para el join average
+// si con este EOF se completo el cliente
+func (a *Accumulator) handleEndOfRecords(header inner.Header, sender int) []output {
 	state := a.client(header.ClientID)
 	if state.stopwords.Finished() {
 		return nil // el cliente ya cerro, EOF repetido o tardio
@@ -201,39 +265,40 @@ func (a *Accumulator) handleEndOfRecords(header inner.Header, sender int) error 
 
 	counts := state.counts
 	state.counts = nil // ya no hace falta, queda solo la barrera
-	if err := a.sendCounts(header, counts); err != nil {
-		return err
-	}
-
-	eof := middleware.Message{Body: string(inner.EncodeEndOfRecords(header, a.accumulatorID))}
-	if err := a.mom.Publish(a.outputExchange, a.reducerKeys, eof); err != nil {
-		return err
-	}
+	outputs := a.countsOutputs(header, counts)
+	outputs = append(outputs, output{exchange: a.outputExchange, keys: a.reducerKeys, body: inner.EncodeEndOfRecords(header, a.accumulatorID)})
 
 	// todos los parciales de un cliente van al mismo join average; el parcial hace de EOF
 	key := a.joinAverageKeys[route(header.ClientID, len(a.joinAverageKeys))]
 	body := inner.EncodePartialAverage(header, state.partialAverage, a.accumulatorID)
-	return a.mom.Publish(a.joinAverageExchange, []string{key}, middleware.Message{Body: string(body)})
+	return append(outputs, output{exchange: a.joinAverageExchange, keys: []string{key}, body: body})
 }
 
-// la misma palabra de un cliente va siempre al mismo reducer, venga del accumulator que venga
-func (a *Accumulator) sendCounts(header inner.Header, counts map[string]uint32) error {
-	byReducer := make([][]inner.WordCount, len(a.reducerKeys))
-	for word, count := range counts {
-		i := route(header.ClientID+"|"+word, len(a.reducerKeys))
-		byReducer[i] = append(byReducer[i], inner.WordCount{Word: word, Count: count})
+// la misma palabra de un cliente va siempre al mismo reducer, venga del accumulator que venga.
+// Las palabras se ordenan antes de partir en chunks: el map se recorre en orden al azar y si se reenvia
+// despues de una caida cada chunk tiene que salir con las mismas palabras
+func (a *Accumulator) countsOutputs(header inner.Header, counts map[string]uint32) []output {
+	words := make([]string, 0, len(counts))
+	for word := range counts {
+		words = append(words, word)
 	}
+	slices.Sort(words)
+
+	byReducer := make([][]inner.WordCount, len(a.reducerKeys))
+	for _, word := range words {
+		i := route(header.ClientID+"|"+word, len(a.reducerKeys))
+		byReducer[i] = append(byReducer[i], inner.WordCount{Word: word, Count: counts[word]})
+	}
+	var outputs []output
+	// claro manda de a chunks, habria que usar el multibatcher
 	for i, list := range byReducer {
 		for len(list) > 0 {
 			chunk := list[:min(len(list), maxCountsPerMessage)]
 			list = list[len(chunk):]
-			body := inner.EncodeWordCounts(header, chunk)
-			if err := a.mom.Publish(a.outputExchange, []string{a.reducerKeys[i]}, middleware.Message{Body: string(body)}); err != nil {
-				return err
-			}
+			outputs = append(outputs, output{exchange: a.outputExchange, keys: []string{a.reducerKeys[i]}, body: inner.EncodeWordCounts(header, chunk)})
 		}
 	}
-	return nil
+	return outputs
 }
 
 func (a *Accumulator) client(clientID string) *clientState {

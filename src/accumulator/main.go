@@ -26,6 +26,7 @@ func loadConfig() (accumulator.Config, error) {
 		JoinAverageAmount:         env.Int("JOIN_AVERAGE_AMOUNT"),
 		MomHost:                   env.String("MOM_HOST"),
 		MomPort:                   env.Int("MOM_PORT"),
+		WalPath:                   env.String("WAL_PATH"),
 	}
 	return config, env.Err()
 }
