@@ -1,21 +1,22 @@
 # Chaos monkey: cada tanto mata un contenedor del tp al azar, para ver que el sistema se recupera.
-# No toca rabbitmq (se asume confiable) ni los clientes (son el usuario, no el sistema).
+# No toca rabbitmq (se asume confiable), los clientes (son el usuario, no el sistema) ni el gateway
+# (no tolera caidas: tiene las conexiones con los clientes).
 
 # Uso:
 #   python3 scripts/chaos_monkey.py                      mata uno cada 10s
 #   python3 scripts/chaos_monkey.py --interval 5         mata uno cada 5s
 #   python3 scripts/chaos_monkey.py --only stopwords     solo mata stopwords_*
 #   python3 scripts/chaos_monkey.py --count 2            mata 2 a la vez
-#   python3 scripts/chaos_monkey.py --exclude gateway    no mata gateway_*
-#
-#   python3 scripts/chaos_monkey.py --exclude image_downloader,gateway --count 2 --interval 5 (por ahora)
+#   python3 scripts/chaos_monkey.py --exclude join,sorter no mata join_* ni sorter_*
+#   python3 scripts/chaos_monkey.py --cooldown 20        no vuelve a matar al mismo hasta 20s despues
+#   python3 scripts/chaos_monkey.py --delay 10           espera 10s antes del primer ataque
 
 import argparse
 import random
 import subprocess
 import time
 
-EXCLUDED = ('rabbitmq', 'client_', 'monitor')
+EXCLUDED = ('rabbitmq', 'client_', 'gateway')
 
 
 def running_services():
@@ -35,19 +36,29 @@ def main():
     parser.add_argument('--only', default='', help='solo mata servicios que empiecen con esto (ej. stopwords)')
     parser.add_argument('--count', type=int, default=1, help='cuantos mata en cada ataque')
     parser.add_argument('--exclude', default='', help='no mata los que empiecen con esto (lista separada por comas)')
+    # si se mata al mismo nodo mas rapido de lo que tarda en hacer algo util no avanza nunca
+    # (ej. el image downloader: ninguna descarga termina en 2s). Cuenta desde que se lo mato,
+    # asi que incluye lo que tarda el monitor en relanzarlo
+    parser.add_argument('--cooldown', type=float, default=15, help='segundos minimos entre dos muertes del mismo nodo')
+    parser.add_argument('--delay', type=float, default=0, help='segundos antes del primer ataque')
     args = parser.parse_args()
 
     excluded = tuple(prefix for prefix in args.exclude.split(',') if prefix)
+    last_kill = {}  # servicio -> cuando se lo mato por ultima vez
 
+    time.sleep(args.delay)
     while True:
         time.sleep(args.interval)
+        now = time.time()
         candidates = [s for s in running_services()
-                      if s.startswith(args.only) and not (excluded and s.startswith(excluded))]
+                      if s.startswith(args.only) and not (excluded and s.startswith(excluded))
+                      and now - last_kill.get(s, 0) >= args.cooldown]
         if not candidates:
             print('no hay nada para matar')
             continue
         for service in random.sample(candidates, min(args.count, len(candidates))):
             kill(service)
+            last_kill[service] = time.time()
             print(f'{time.strftime("%H:%M:%S")} mate a {service}', flush=True)
 
 

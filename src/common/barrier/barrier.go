@@ -2,6 +2,8 @@
 // produciendo hacia el mismo nodo.
 package barrier
 
+import "tp-distribuidos/common/codec"
+
 type Barrier struct {
 	senders  []bool // senders[i] = la replica i ya aviso
 	received int    // cuantos true hay en senders
@@ -49,4 +51,26 @@ func (b *Barrier) TryFinish() bool {
 // Finished dice si ya se cerro. Sirve para resends de clientes ya cerrados.
 func (b *Barrier) Finished() bool {
 	return b.finished
+}
+
+// EncodeTo escribe la barrera para el snapshot del wal
+func (b *Barrier) EncodeTo(w *codec.Writer) {
+	w.Uint32(uint32(len(b.senders)))
+	for _, sent := range b.senders {
+		w.Bool(sent)
+	}
+	w.Bool(b.finished)
+}
+
+// Decode lee una barrera escrita con EncodeTo. received no se guarda, se recalcula
+func Decode(r *codec.Reader) *Barrier {
+	b := &Barrier{senders: make([]bool, r.Len())}
+	for i := range b.senders {
+		b.senders[i] = r.Bool()
+		if b.senders[i] {
+			b.received++
+		}
+	}
+	b.finished = r.Bool()
+	return b
 }

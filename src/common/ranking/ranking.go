@@ -2,6 +2,7 @@ package ranking
 
 import (
 	"sort"
+	"tp-distribuidos/common/codec"
 
 	"tp-distribuidos/common/protocol/inner"
 )
@@ -36,4 +37,23 @@ func (t *TopN) Add(wc inner.WordCount) {
 
 func (t *TopN) Items() []inner.WordCount {
 	return t.items
+}
+
+// EncodeTo escribe el top para el snapshot del wal
+func (t *TopN) EncodeTo(w *codec.Writer) {
+	w.Int(t.n)
+	w.Uint32(uint32(len(t.items)))
+	for _, wc := range t.items {
+		w.String(wc.Word)
+		w.Uint32(wc.Count)
+	}
+}
+
+// Decode lee un top escrito con EncodeTo
+func Decode(r *codec.Reader) *TopN {
+	t := NewTopN(r.Int())
+	for range r.Len() {
+		t.items = append(t.items, inner.WordCount{Word: r.String(), Count: r.Uint32()})
+	}
+	return t
 }

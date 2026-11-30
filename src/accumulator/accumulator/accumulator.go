@@ -91,7 +91,7 @@ func NewAccumulator(config Config) (*Accumulator, error) {
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
 		_, err := a.apply(data)
 		return err
-	})
+	}, nil)
 	if err != nil {
 		return nil, err
 	}

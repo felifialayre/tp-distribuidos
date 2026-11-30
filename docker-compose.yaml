@@ -434,14 +434,100 @@ services:
       context: ./src
       dockerfile: monitor/Dockerfile
     environment:
-      MONITORED_NODES: gateway_0,gateway_1,filter_0,filter_1,image_downloader_0,stopwords_0,stopwords_1,stopwords_2,join_0,join_1,accumulator_0,accumulator_1,reducer_0,reducer_1,sorter_0,join_average_0,join_average_1,above_average_0,above_average_1
+      MONITORED_NODES: gateway_0,gateway_1,filter_0,filter_1,image_downloader_0,stopwords_0,stopwords_1,stopwords_2,join_0,join_1,accumulator_0,accumulator_1,reducer_0,reducer_1,sorter_0,join_average_0,join_average_1,above_average_0,above_average_1,monitor_1,monitor_2
       HEALTHCHECK_INTERVAL_MS: "1000"
       HEALTHCHECK_TIMEOUT_MS: "500"
       HEALTHCHECK_MAX_MISSES: "3"
       RESTART_GRACE_MS: "5000"
       # bully: el monitor con id mas alto de los vivos es el lider y el unico que relanza nodos
       MONITOR_ID: "0"
-      MONITOR_PEERS: ""
+      MONITOR_PEERS: "1:monitor_1,2:monitor_2"
+      ELECTION_PORT: "9001"
+      ELECTION_TIMEOUT_MS: "1500"
+      COORDINATOR_TIMEOUT_MS: "3000"
+    volumes:
+      # con el socket de docker el monitor puede relanzar contenedores (docker-in-docker)
+      - /var/run/docker.sock:/var/run/docker.sock
+    # depende de todos los nodos asi compose lo frena primero en el down y no relanza lo que se esta bajando
+    # (de los otros monitores no: serian dependencias circulares)
+    depends_on:
+      - gateway_0
+      - gateway_1
+      - filter_0
+      - filter_1
+      - image_downloader_0
+      - stopwords_0
+      - stopwords_1
+      - stopwords_2
+      - join_0
+      - join_1
+      - accumulator_0
+      - accumulator_1
+      - reducer_0
+      - reducer_1
+      - sorter_0
+      - join_average_0
+      - join_average_1
+      - above_average_0
+      - above_average_1
+
+  monitor_1:
+    container_name: monitor_1
+    build:
+      context: ./src
+      dockerfile: monitor/Dockerfile
+    environment:
+      MONITORED_NODES: gateway_0,gateway_1,filter_0,filter_1,image_downloader_0,stopwords_0,stopwords_1,stopwords_2,join_0,join_1,accumulator_0,accumulator_1,reducer_0,reducer_1,sorter_0,join_average_0,join_average_1,above_average_0,above_average_1,monitor_0,monitor_2
+      HEALTHCHECK_INTERVAL_MS: "1000"
+      HEALTHCHECK_TIMEOUT_MS: "500"
+      HEALTHCHECK_MAX_MISSES: "3"
+      RESTART_GRACE_MS: "5000"
+      # bully: el monitor con id mas alto de los vivos es el lider y el unico que relanza nodos
+      MONITOR_ID: "1"
+      MONITOR_PEERS: "0:monitor_0,2:monitor_2"
+      ELECTION_PORT: "9001"
+      ELECTION_TIMEOUT_MS: "1500"
+      COORDINATOR_TIMEOUT_MS: "3000"
+    volumes:
+      # con el socket de docker el monitor puede relanzar contenedores (docker-in-docker)
+      - /var/run/docker.sock:/var/run/docker.sock
+    # depende de todos los nodos asi compose lo frena primero en el down y no relanza lo que se esta bajando
+    # (de los otros monitores no: serian dependencias circulares)
+    depends_on:
+      - gateway_0
+      - gateway_1
+      - filter_0
+      - filter_1
+      - image_downloader_0
+      - stopwords_0
+      - stopwords_1
+      - stopwords_2
+      - join_0
+      - join_1
+      - accumulator_0
+      - accumulator_1
+      - reducer_0
+      - reducer_1
+      - sorter_0
+      - join_average_0
+      - join_average_1
+      - above_average_0
+      - above_average_1
+
+  monitor_2:
+    container_name: monitor_2
+    build:
+      context: ./src
+      dockerfile: monitor/Dockerfile
+    environment:
+      MONITORED_NODES: gateway_0,gateway_1,filter_0,filter_1,image_downloader_0,stopwords_0,stopwords_1,stopwords_2,join_0,join_1,accumulator_0,accumulator_1,reducer_0,reducer_1,sorter_0,join_average_0,join_average_1,above_average_0,above_average_1,monitor_0,monitor_1
+      HEALTHCHECK_INTERVAL_MS: "1000"
+      HEALTHCHECK_TIMEOUT_MS: "500"
+      HEALTHCHECK_MAX_MISSES: "3"
+      RESTART_GRACE_MS: "5000"
+      # bully: el monitor con id mas alto de los vivos es el lider y el unico que relanza nodos
+      MONITOR_ID: "2"
+      MONITOR_PEERS: "0:monitor_0,1:monitor_1"
       ELECTION_PORT: "9001"
       ELECTION_TIMEOUT_MS: "1500"
       COORDINATOR_TIMEOUT_MS: "3000"

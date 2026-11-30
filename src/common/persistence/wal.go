@@ -3,6 +3,7 @@ package persistence
 import (
 	"bufio"
 	"encoding/binary"
+	"fmt"
 	"hash/crc32"
 	"io"
 	"log/slog"
@@ -17,17 +18,49 @@ const (
 
 // WAL es un log en disco donde solo se agrega al final. Cada entrada va como [largo][crc32][datos]:
 // si se cae la maquina escribiendo, la ultima entrada queda cortada o con basura y Restore la descarta.
+// En el directorio estan el snapshot (si hay) y wal.<gen>, con las entradas posteriores al snapshot
 type WAL struct {
-	file *os.File
-	err  error
+	dir       string
+	file      *os.File
+	gen       uint64
+	written   int64 // bytes en wal.<gen>, para saber cuando tomar el snapshot
+	snapshots *Snapshots
+	err       error
 }
 
-// OpenWal recibe el path del archivo del WAL
-func OpenWAL(path string) (*WAL, error) {
-	dir := filepath.Dir(path)
+// OpenAndRestore carga el snapshot (si hay) y reaplica con apply las entradas del wal que vienen despues.
+// Es lo que hace cada nodo al arrancar, antes de consumir. snapshots puede ser nil: el wal crece sin techo
+func OpenAndRestore(dir string, apply func([]byte) error, snapshots *Snapshots) (*WAL, error) {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return nil, err
 	}
+	w := &WAL{dir: dir, snapshots: snapshots}
+	if snapshots != nil {
+		if snapshots.MaxBytes == 0 {
+			snapshots.MaxBytes = DefaultSnapshotBytes
+		}
+		if err := w.loadSnapshot(); err != nil {
+			return nil, err
+		}
+	}
+	file, err := openFile(w.walPath(w.gen))
+	if err != nil {
+		return nil, err
+	}
+	w.file = file
+	if err := w.restore(apply); err != nil {
+		file.Close()
+		return nil, err
+	}
+	// si se cayo tomando un snapshot pudo quedar el wal anterior: ya esta todo en el snapshot
+	if err := w.removeOldWals(); err != nil {
+		file.Close()
+		return nil, err
+	}
+	return w, nil
+}
+
+func openFile(path string) (*os.File, error) {
 	// O_RDWR: Abrir para leer y escribir
 	// O_CREATE: Si el archivo no existe lo crea
 	// O_APPEND: cada write va al final, aunque Restore haya truncado o movido el offset para leer
@@ -36,38 +69,27 @@ func OpenWAL(path string) (*WAL, error) {
 		return nil, err
 	}
 	// si el archivo es nuevo tiene que bajar a disco la metadata del directorio
-	if err := syncDir(dir); err != nil {
+	if err := syncDir(filepath.Dir(path)); err != nil {
 		file.Close()
 		return nil, err
 	}
-	return &WAL{file: file}, nil
+	return file, nil
 }
 
-// OpenAndRestore abre el wal y reaplica sus entradas con apply. Es lo que hace cada nodo al arrancar,
-// antes de consumir. Si falla el restore cierra el archivo
-func OpenAndRestore(path string, apply func([]byte) error) (*WAL, error) {
-	wal, err := OpenWAL(path)
-	if err != nil {
-		return nil, err
-	}
-	if err := wal.Restore(apply); err != nil {
-		wal.Close()
-		return nil, err
-	}
-	return wal, nil
+func (w *WAL) walPath(gen uint64) string {
+	return filepath.Join(w.dir, fmt.Sprintf("wal.%d", gen))
 }
 
-// Restore lee todas las entradas desde el principio y le pasa cada una a apply, que la aplica al estado en memoria
-// Se llama una vez al arrancar, antes del primer Append.
+// restore lee todas las entradas desde el principio y le pasa cada una a apply, que la aplica al estado en memoria
 // Si la ultima entrada quedo cortada o con basura, corta el archivo ahi
-func (w *WAL) Restore(apply func([]byte) error) error {
+func (w *WAL) restore(apply func([]byte) error) error {
 	info, err := w.file.Stat()
 	if err != nil {
 		return err
 	}
 	size := info.Size()
 
-	// recien abierto el offset de lectura esta en 0, por eso Restore va antes de cualquier Append
+	// recien abierto el offset de lectura esta en 0, por eso restore va antes de cualquier Append
 	reader := bufio.NewReaderSize(w.file, restoreReadBufSize)
 	header := make([]byte, walHeaderSize)
 	var offset int64 // hasta donde llegan las entradas validas
@@ -96,7 +118,7 @@ func (w *WAL) Restore(apply func([]byte) error) error {
 	}
 
 	// si quedo basura al final hay que cortarla antes de escribir, si no las entradas nuevas
-	// quedan despues de la basura y el proximo Restore frena antes y nunca las lee
+	// quedan despues de la basura y el proximo restore frena antes y nunca las lee
 	if offset < size {
 		slog.Warn("Truncating corrupted wal tail", "valid", offset, "size", size)
 		if err := w.file.Truncate(offset); err != nil { // cambia el tam del archivo, o sea borra por fuera de eso
@@ -106,7 +128,8 @@ func (w *WAL) Restore(apply func([]byte) error) error {
 			return err
 		}
 	}
-	slog.Info("Wal restored", "entries", entries)
+	w.written = offset
+	slog.Info("Wal restored", "gen", w.gen, "entries", entries)
 	return nil
 }
 
@@ -126,10 +149,13 @@ func (w *WAL) Append(entry []byte) error {
 		w.err = err
 		return err
 	}
+	w.written += int64(len(buf))
 	return nil
 }
 
-// Sync hace fsync. Cuando vuelve sin error todo lo appendeado sobrevive a una caida y recien ahi se puede ackear
+// Sync hace fsync. Cuando vuelve sin error todo lo appendeado sobrevive a una caida y recien ahi se puede ackear.
+// Si el wal paso de MaxBytes toma el snapshot aca: en todos los nodos, cuando se llama a Sync el estado en memoria
+// refleja justo lo que esta en el wal (se aplica y se loggea antes de ackear), asi que es el momento seguro
 func (w *WAL) Sync() error {
 	if w.err != nil {
 		return w.err
@@ -137,6 +163,12 @@ func (w *WAL) Sync() error {
 	if err := w.file.Sync(); err != nil {
 		w.err = err
 		return err
+	}
+	if w.snapshots != nil && w.written >= w.snapshots.MaxBytes {
+		if err := w.snapshot(); err != nil {
+			w.err = err
+			return err
+		}
 	}
 	return nil
 }

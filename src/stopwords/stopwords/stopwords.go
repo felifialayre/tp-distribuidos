@@ -99,7 +99,7 @@ func NewStopwordsFilter(config Config) (*StopwordsFilter, error) {
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
 		_, err := s.apply(data)
 		return err
-	})
+	}, nil)
 	if err != nil {
 		return nil, err
 	}

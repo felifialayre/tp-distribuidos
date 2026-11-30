@@ -64,7 +64,7 @@ func NewJoinAverage(config Config) (*JoinAverage, error) {
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
 		_, err := j.apply(data)
 		return err
-	})
+	}, nil)
 	if err != nil {
 		return nil, err
 	}

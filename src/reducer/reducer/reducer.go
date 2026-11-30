@@ -72,7 +72,7 @@ func NewReducer(config Config) (*Reducer, error) {
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
 		_, err := r.apply(data)
 		return err
-	})
+	}, nil)
 	if err != nil {
 		return nil, err
 	}

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"tp-distribuidos/common/barrier"
+	"tp-distribuidos/common/codec"
 	"tp-distribuidos/common/dedup"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/persistence"
@@ -73,7 +74,7 @@ func NewSorter(config Config) (*Sorter, error) {
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
 		_, err := s.apply(data)
 		return err
-	})
+	}, &persistence.Snapshots{Encode: s.encodeState, Load: s.loadState})
 	if err != nil {
 		return nil, err
 	}
@@ -232,4 +233,46 @@ func (s *Sorter) client(clientID string) *clientState {
 
 func (s *Sorter) send(gatewayID string, body []byte) error {
 	return s.mom.Publish(s.outputGateway, []string{gatewayID}, middleware.Message{Body: string(body)})
+}
+
+// encodeState escribe el estado de todos los clientes para el snapshot del wal. top y processed
+// quedan en nil cuando el cliente cerro, por eso va un bool antes de cada uno
+func (s *Sorter) encodeState() []byte {
+	var w codec.Writer
+	w.Uint32(uint32(len(s.clients)))
+	for clientID, state := range s.clients {
+		w.String(clientID)
+		state.reducers.EncodeTo(&w)
+		w.Bool(state.top != nil)
+		if state.top != nil {
+			state.top.EncodeTo(&w)
+		}
+		w.Bool(state.processed != nil)
+		if state.processed != nil {
+			state.processed.EncodeTo(&w)
+		}
+	}
+	return w.Bytes()
+}
+
+// loadState reemplaza el estado por el de un snapshot escrito con encodeState
+func (s *Sorter) loadState(data []byte) error {
+	r := codec.NewReader(data)
+	clients := make(map[string]*clientState)
+	for range r.Len() {
+		clientID := r.String()
+		state := &clientState{reducers: barrier.Decode(r)}
+		if r.Bool() {
+			state.top = ranking.Decode(r)
+		}
+		if r.Bool() {
+			state.processed = dedup.Decode(r)
+		}
+		clients[clientID] = state
+	}
+	if err := r.Err(); err != nil {
+		return err
+	}
+	s.clients = clients
+	return nil
 }

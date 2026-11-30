@@ -57,3 +57,15 @@ test:
 chaos:
 	$(PYTHON) scripts/chaos_monkey.py $(ARGS)
 .PHONY: chaos
+
+# make test con el chaos monkey matando nodos mientras corre, y compara con expected.
+# ARGS va al chaos monkey, ej: make test-chaos ARGS="--only sorter --interval 3"
+test-chaos:
+	@$(PYTHON) scripts/chaos_monkey.py --delay 10 --interval 4 $(ARGS) & chaos=$$!; \
+	$(MAKE) test; status=$$?; \
+	kill $$chaos 2>/dev/null; \
+	if [ $$status -ne 0 ]; then \
+		echo "si solo falla q2 por una fila con/sin imagen suele ser Wikimedia (429, timeout): repetir antes de investigar"; \
+	fi; \
+	exit $$status
+.PHONY: test-chaos

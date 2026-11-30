@@ -120,7 +120,7 @@ func NewImageDownloader(config Config) (*ImageDownloader, error) {
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
 		_, err := downloader.apply(data)
 		return err
-	})
+	}, nil)
 	if err != nil {
 		return nil, err
 	}

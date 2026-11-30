@@ -78,7 +78,7 @@ func NewAboveAverageFilter(config Config) (*AboveAverageFilter, error) {
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
 		_, err := f.apply(data)
 		return err
-	})
+	}, nil)
 	if err != nil {
 		return nil, err
 	}
