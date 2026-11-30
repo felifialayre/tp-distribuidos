@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"tp-distribuidos/common/barrier"
+	"tp-distribuidos/common/codec"
 	"tp-distribuidos/common/dedup"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/parquet_row"
@@ -91,7 +92,7 @@ func NewAccumulator(config Config) (*Accumulator, error) {
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
 		_, err := a.apply(data)
 		return err
-	}, nil)
+	}, &persistence.Snapshots{Encode: a.encodeState, Load: a.loadState})
 	if err != nil {
 		return nil, err
 	}
@@ -317,4 +318,58 @@ func (a *Accumulator) client(clientID string) *clientState {
 
 func route(hashKey string, amount int) int {
 	return int(crc32.ChecksumIEEE([]byte(hashKey)) % uint32(amount))
+}
+
+// encodeState escribe el estado de todos los clientes para el snapshot del wal. counts y processed
+// quedan en nil cuando el cliente cerro, por eso va un bool antes de cada uno
+func (a *Accumulator) encodeState() []byte {
+	var w codec.Writer
+	w.Uint32(uint32(len(a.clients)))
+	for clientID, state := range a.clients {
+		w.String(clientID)
+		state.stopwords.EncodeTo(&w)
+		w.Bool(state.counts != nil)
+		if state.counts != nil {
+			w.Uint32(uint32(len(state.counts)))
+			for word, count := range state.counts {
+				w.String(word)
+				w.Uint32(count)
+			}
+		}
+		w.Uint64(state.partialAverage.Words)
+		w.Uint64(state.partialAverage.Abstracts)
+		w.Bool(state.processed != nil)
+		if state.processed != nil {
+			state.processed.EncodeTo(&w)
+		}
+	}
+	return w.Bytes()
+}
+
+// loadState reemplaza el estado por el de un snapshot escrito con encodeState
+func (a *Accumulator) loadState(data []byte) error {
+	r := codec.NewReader(data)
+	clients := make(map[string]*clientState)
+	for range r.Len() {
+		clientID := r.String()
+		state := &clientState{stopwords: barrier.Decode(r)}
+		if r.Bool() {
+			state.counts = make(map[string]uint32)
+			for range r.Len() {
+				word := r.String()
+				state.counts[word] = r.Uint32()
+			}
+		}
+		state.partialAverage.Words = r.Uint64()
+		state.partialAverage.Abstracts = r.Uint64()
+		if r.Bool() {
+			state.processed = dedup.Decode(r)
+		}
+		clients[clientID] = state
+	}
+	if err := r.Err(); err != nil {
+		return err
+	}
+	a.clients = clients
+	return nil
 }
