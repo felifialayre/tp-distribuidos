@@ -7,6 +7,7 @@ import (
 	"math"
 
 	"tp-distribuidos/common/barrier"
+	"tp-distribuidos/common/codec"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/persistence"
 	"tp-distribuidos/common/protocol/inner"
@@ -64,7 +65,7 @@ func NewJoinAverage(config Config) (*JoinAverage, error) {
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
 		_, err := j.apply(data)
 		return err
-	}, nil)
+	}, &persistence.Snapshots{Encode: j.encodeState, Load: j.loadState})
 	if err != nil {
 		return nil, err
 	}
@@ -219,4 +220,47 @@ func (j *JoinAverage) handlePartialAverage(header inner.Header, partial inner.Pa
 	slog.Info("Average ready", "client", header.ClientID, "average", average.Value, "abstracts", abstracts)
 
 	return inner.EncodeAverage(header, average)
+}
+
+// encodeState escribe el estado de todos los clientes para el snapshot del wal. partials queda en nil
+// cuando el cliente cerro, por eso va un bool antes
+func (j *JoinAverage) encodeState() []byte {
+	var w codec.Writer
+	w.Uint32(uint32(len(j.clients)))
+	for clientID, state := range j.clients {
+		w.String(clientID)
+		state.accumulators.EncodeTo(&w)
+		w.Bool(state.partials != nil)
+		if state.partials != nil {
+			w.Uint32(uint32(len(state.partials)))
+			for _, partial := range state.partials {
+				w.Uint64(partial.Words)
+				w.Uint64(partial.Abstracts)
+			}
+		}
+	}
+	return w.Bytes()
+}
+
+// loadState reemplaza el estado por el de un snapshot escrito con encodeState
+func (j *JoinAverage) loadState(data []byte) error {
+	r := codec.NewReader(data)
+	clients := make(map[string]*clientState)
+	for range r.Len() {
+		clientID := r.String()
+		state := &clientState{accumulators: barrier.Decode(r)}
+		if r.Bool() {
+			state.partials = make([]inner.PartialAverage, r.Len())
+			for i := range state.partials {
+				state.partials[i].Words = r.Uint64()
+				state.partials[i].Abstracts = r.Uint64()
+			}
+		}
+		clients[clientID] = state
+	}
+	if err := r.Err(); err != nil {
+		return err
+	}
+	j.clients = clients
+	return nil
 }
