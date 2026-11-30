@@ -5,6 +5,7 @@ package codec
 import (
 	"encoding/binary"
 	"errors"
+	"math"
 )
 
 var ErrShort = errors.New("codec: not enough data")
@@ -24,6 +25,10 @@ func (w *Writer) Uint64(v uint64) {
 
 func (w *Writer) Int(v int) {
 	w.Uint64(uint64(int64(v)))
+}
+
+func (w *Writer) Float64(v float64) {
+	w.Uint64(math.Float64bits(v))
 }
 
 func (w *Writer) Bool(v bool) {
@@ -85,6 +90,10 @@ func (r *Reader) Uint64() uint64 {
 
 func (r *Reader) Int() int {
 	return int(int64(r.Uint64()))
+}
+
+func (r *Reader) Float64() float64 {
+	return math.Float64frombits(r.Uint64())
 }
 
 func (r *Reader) Bool() bool {
