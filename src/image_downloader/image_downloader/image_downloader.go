@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"tp-distribuidos/common/barrier"
+	"tp-distribuidos/common/codec"
 	"tp-distribuidos/common/dedup"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/persistence"
@@ -120,7 +121,7 @@ func NewImageDownloader(config Config) (*ImageDownloader, error) {
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
 		_, err := downloader.apply(data)
 		return err
-	}, nil)
+	}, &persistence.Snapshots{Encode: downloader.encodeState, Load: downloader.loadState})
 	if err != nil {
 		return nil, err
 	}
@@ -415,4 +416,52 @@ func (downloader *ImageDownloader) clientLocked(header inner.Header) *clientStat
 		downloader.clients[header.ClientID] = state
 	}
 	return state
+}
+
+// encodeState escribe el estado de todos los clientes para el snapshot del wal. corre con el mutex
+// tomado: el Sync que lo dispara se llama dentro de handleLocked. De pending van solo los seq,
+// si una la tenia un worker igual se vuelve a pedir: rabbit la reentrega porque no se ackeo
+func (downloader *ImageDownloader) encodeState() []byte {
+	var w codec.Writer
+	w.Uint32(uint32(len(downloader.clients)))
+	for clientID, state := range downloader.clients {
+		w.String(clientID)
+		w.String(state.header.ClientID)
+		w.String(state.header.GatewayID)
+		w.Uint64(state.header.Seq)
+		w.Uint32(uint32(len(state.pending)))
+		for seq := range state.pending {
+			w.Uint64(seq)
+		}
+		state.done.EncodeTo(&w)
+		state.filters.EncodeTo(&w)
+	}
+	return w.Bytes()
+}
+
+// loadState reemplaza el estado por el de un snapshot escrito con encodeState. las pending quedan
+// todas en waiting, igual que en el restore del wal: ningun worker las tiene
+func (downloader *ImageDownloader) loadState(data []byte) error {
+	r := codec.NewReader(data)
+	clients := make(map[string]*clientState)
+	for range r.Len() {
+		clientID := r.String()
+		state := &clientState{}
+		state.header.ClientID = r.String()
+		state.header.GatewayID = r.String()
+		state.header.Seq = r.Uint64()
+		n := r.Len()
+		state.pending = make(map[uint64]bioState, n)
+		for range n {
+			state.pending[r.Uint64()] = waiting
+		}
+		state.done = dedup.Decode(r)
+		state.filters = barrier.Decode(r)
+		clients[clientID] = state
+	}
+	if err := r.Err(); err != nil {
+		return err
+	}
+	downloader.clients = clients
+	return nil
 }
