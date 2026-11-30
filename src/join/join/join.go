@@ -7,6 +7,7 @@ import (
 
 	"tp-distribuidos/common/barrier"
 	"tp-distribuidos/common/batch"
+	"tp-distribuidos/common/codec"
 	"tp-distribuidos/common/dedup"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/persistence"
@@ -94,7 +95,7 @@ func NewJoin(config Config) (*Join, error) {
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
 		_, err := j.apply(data)
 		return err
-	}, nil)
+	}, &persistence.Snapshots{Encode: j.encodeState, Load: j.loadState})
 	if err != nil {
 		return nil, err
 	}
@@ -278,4 +279,58 @@ func (j *Join) client(clientID string) *clientState {
 
 func (j *Join) send(gatewayID string, body []byte) error {
 	return j.mom.Publish(j.outputGatewayExchange, []string{gatewayID}, middleware.Message{Body: string(body)})
+}
+
+// encodeState escribe el estado de todos los clientes para el snapshot del wal. words y processed
+// quedan en nil cuando el cliente cerro, por eso va un bool antes de cada uno.
+// el MultiBatcher no se guarda: Sync solo se llama desde commit(), con los batches ya mandados
+func (j *Join) encodeState() []byte {
+	var w codec.Writer
+	w.Uint32(uint32(len(j.clients)))
+	for clientID, state := range j.clients {
+		w.String(clientID)
+		state.stopwords.EncodeTo(&w)
+		w.Bool(state.words != nil)
+		if state.words != nil {
+			w.Uint32(uint32(len(state.words)))
+			for word, langs := range state.words {
+				w.String(word)
+				w.Bool(langs.en)
+				w.Bool(langs.fr)
+				w.Bool(langs.sent)
+			}
+		}
+		w.Bool(state.processed != nil)
+		if state.processed != nil {
+			state.processed.EncodeTo(&w)
+		}
+	}
+	return w.Bytes()
+}
+
+// loadState reemplaza el estado por el de un snapshot escrito con encodeState
+func (j *Join) loadState(data []byte) error {
+	r := codec.NewReader(data)
+	clients := make(map[string]*clientState)
+	for range r.Len() {
+		clientID := r.String()
+		state := &clientState{stopwords: barrier.Decode(r)}
+		if r.Bool() {
+			n := r.Len()
+			state.words = make(map[string]languages, n)
+			for range n {
+				word := r.String()
+				state.words[word] = languages{en: r.Bool(), fr: r.Bool(), sent: r.Bool()}
+			}
+		}
+		if r.Bool() {
+			state.processed = dedup.Decode(r)
+		}
+		clients[clientID] = state
+	}
+	if err := r.Err(); err != nil {
+		return err
+	}
+	j.clients = clients
+	return nil
 }
