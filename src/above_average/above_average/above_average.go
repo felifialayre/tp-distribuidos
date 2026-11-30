@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"tp-distribuidos/common/barrier"
+	"tp-distribuidos/common/codec"
 	"tp-distribuidos/common/dedup"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/persistence"
@@ -78,7 +79,7 @@ func NewAboveAverageFilter(config Config) (*AboveAverageFilter, error) {
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
 		_, err := f.apply(data)
 		return err
-	}, nil)
+	}, &persistence.Snapshots{Encode: f.encodeState, Load: f.loadState})
 	if err != nil {
 		return nil, err
 	}
@@ -262,4 +263,58 @@ func (f *AboveAverageFilter) client(clientID string) *clientState {
 
 func (f *AboveAverageFilter) send(gatewayID string, body []byte) error {
 	return f.mom.Publish(f.outputGatewayExchange, []string{gatewayID}, middleware.Message{Body: string(body)})
+}
+
+// encodeState escribe el estado de todos los clientes para el snapshot del wal. average y processed
+// quedan en nil (hasta que llega el promedio / cuando el cliente cerro), por eso va un bool antes de cada uno
+func (f *AboveAverageFilter) encodeState() []byte {
+	var w codec.Writer
+	w.Uint32(uint32(len(f.clients)))
+	for clientID, state := range f.clients {
+		w.String(clientID)
+		state.stopwords.EncodeTo(&w)
+		w.Uint32(uint32(len(state.articles)))
+		for _, article := range state.articles {
+			w.String(article.URL)
+			w.Uint32(article.Count)
+		}
+		w.Bool(state.average != nil)
+		if state.average != nil {
+			w.Float64(state.average.Value)
+		}
+		w.Bool(state.processed != nil)
+		if state.processed != nil {
+			state.processed.EncodeTo(&w)
+		}
+	}
+	return w.Bytes()
+}
+
+// loadState reemplaza el estado por el de un snapshot escrito con encodeState
+func (f *AboveAverageFilter) loadState(data []byte) error {
+	r := codec.NewReader(data)
+	clients := make(map[string]*clientState)
+	for range r.Len() {
+		clientID := r.String()
+		state := &clientState{stopwords: barrier.Decode(r)}
+		if n := r.Len(); n > 0 {
+			state.articles = make([]inner.Q5Article, n)
+			for i := range state.articles {
+				state.articles[i].URL = r.String()
+				state.articles[i].Count = r.Uint32()
+			}
+		}
+		if r.Bool() {
+			state.average = &inner.Average{Value: r.Float64()}
+		}
+		if r.Bool() {
+			state.processed = dedup.Decode(r)
+		}
+		clients[clientID] = state
+	}
+	if err := r.Err(); err != nil {
+		return err
+	}
+	f.clients = clients
+	return nil
 }
