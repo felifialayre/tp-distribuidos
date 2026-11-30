@@ -9,6 +9,7 @@ import (
 
 	"tp-distribuidos/common/barrier"
 	"tp-distribuidos/common/batch"
+	"tp-distribuidos/common/codec"
 	"tp-distribuidos/common/dedup"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/parquet_row"
@@ -99,7 +100,7 @@ func NewStopwordsFilter(config Config) (*StopwordsFilter, error) {
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
 		_, err := s.apply(data)
 		return err
-	}, nil)
+	}, &persistence.Snapshots{Encode: s.encodeState, Load: s.loadState})
 	if err != nil {
 		return nil, err
 	}
@@ -371,4 +372,31 @@ func (s *StopwordsFilter) filterBarrier(clientID string) *barrier.Barrier {
 
 func route(hashKey string, keys []string) string {
 	return keys[crc32.ChecksumIEEE([]byte(hashKey))%uint32(len(keys))]
+}
+
+// encodeState escribe las barreras de todos los clientes para el snapshot del wal.
+// processedAbstracts no va: los abstracts no se loggean, asi que tampoco se reconstruye en el restore
+func (s *StopwordsFilter) encodeState() []byte {
+	var w codec.Writer
+	w.Uint32(uint32(len(s.filterBarriers)))
+	for clientID, filters := range s.filterBarriers {
+		w.String(clientID)
+		filters.EncodeTo(&w)
+	}
+	return w.Bytes()
+}
+
+// loadState reemplaza las barreras por las de un snapshot escrito con encodeState
+func (s *StopwordsFilter) loadState(data []byte) error {
+	r := codec.NewReader(data)
+	filterBarriers := make(map[string]*barrier.Barrier)
+	for range r.Len() {
+		clientID := r.String()
+		filterBarriers[clientID] = barrier.Decode(r)
+	}
+	if err := r.Err(); err != nil {
+		return err
+	}
+	s.filterBarriers = filterBarriers
+	return nil
 }
