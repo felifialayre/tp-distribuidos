@@ -7,6 +7,7 @@ import (
 	"log/slog"
 
 	"tp-distribuidos/common/barrier"
+	"tp-distribuidos/common/codec"
 	"tp-distribuidos/common/dedup"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/persistence"
@@ -72,7 +73,7 @@ func NewReducer(config Config) (*Reducer, error) {
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
 		_, err := r.apply(data)
 		return err
-	}, nil)
+	}, &persistence.Snapshots{Encode: r.encodeState, Load: r.loadState})
 	if err != nil {
 		return nil, err
 	}
@@ -263,4 +264,63 @@ func (r *Reducer) client(clientID string) *clientState {
 		r.clients[clientID] = state
 	}
 	return state
+}
+
+// encodeState escribe el estado de todos los clientes para el snapshot del wal. counts y processed
+// quedan en nil cuando el cliente cerro, por eso va un bool antes de cada uno
+func (r *Reducer) encodeState() []byte {
+	var w codec.Writer
+	w.Uint32(uint32(len(r.clients)))
+	for clientID, state := range r.clients {
+		w.String(clientID)
+		state.accumulators.EncodeTo(&w)
+		w.Bool(state.counts != nil)
+		if state.counts != nil {
+			w.Uint32(uint32(len(state.counts)))
+			for word, count := range state.counts {
+				w.String(word)
+				w.Uint32(count)
+			}
+		}
+		// un set de chunks por accumulator
+		w.Bool(state.processed != nil)
+		if state.processed != nil {
+			w.Uint32(uint32(len(state.processed)))
+			for sender, chunks := range state.processed {
+				w.Int(sender)
+				chunks.EncodeTo(&w)
+			}
+		}
+	}
+	return w.Bytes()
+}
+
+// loadState reemplaza el estado por el de un snapshot escrito con encodeState
+func (r *Reducer) loadState(data []byte) error {
+	reader := codec.NewReader(data)
+	clients := make(map[string]*clientState)
+	for range reader.Len() {
+		clientID := reader.String()
+		state := &clientState{accumulators: barrier.Decode(reader)}
+		if reader.Bool() {
+			state.counts = make(map[string]uint32)
+			for range reader.Len() {
+				word := reader.String()
+				state.counts[word] = reader.Uint32()
+			}
+		}
+		if reader.Bool() {
+			state.processed = make(map[int]*dedup.Set)
+			for range reader.Len() {
+				sender := reader.Int()
+				state.processed[sender] = dedup.Decode(reader)
+			}
+		}
+		clients[clientID] = state
+	}
+	if err := reader.Err(); err != nil {
+		return err
+	}
+	r.clients = clients
+	return nil
 }
