@@ -161,7 +161,7 @@ func (j *Join) callback(msg middleware.Message, ack func(), nack func()) {
 	}
 	if out.eof != nil {
 		// las palabras que quedaron en los batches tienen que llegar al gateway antes que el EOF
-		if err := j.batches.FlushAll(); err != nil {
+		if err := j.batches.Flush(); err != nil {
 			j.fail(err)
 			return
 		}

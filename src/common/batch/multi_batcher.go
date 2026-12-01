@@ -37,8 +37,8 @@ func NewMultiBatcher(maxPending int, log Log, batchers ...flusher) *MultiBatcher
 }
 
 // Done se llama en vez de ack() cuando se termino de procesar un mensaje de entrada, o sea entre mensajes:
-// es el unico lugar (ademas de FlushAll) donde se manda.
-// Si los buffers estan vacios no hay nada en memoria y se ackea ya (ej. el EOF, que viene despues de un FlushAll,
+// es el unico lugar (ademas de Flush y FlushAll) donde se manda.
+// Si los buffers estan vacios no hay nada en memoria y se ackea ya (ej. el EOF, que viene despues de un Flush,
 // si se guardara su ack y era el ultimo cliente quedaria sin ack para siempre).
 // Si no, el ack espera al proximo vaciado. Se vacia todo si algun batcher paso el limite
 // o si se llego a maxPending, porque rabbit no va a mandar mas.
@@ -55,15 +55,26 @@ func (m *MultiBatcher) Done(ack func(), entry []byte) error {
 	return nil
 }
 
-// FlushAll manda todos los batchers, despues loggea lo pendiente en el wal y recien ahi lo ackea. Se usa antes de reenviar un EOF,
-// asi las cosas del cliente llegan antes que su EOF (tambien salen las de otros clientes, que solo llegan antes).
-// El orden importa: primero publicar, despues ackear. Si falla un publish no se ackea nada,
-// rabbit reentrega y se vuelve a batchear (puede salir algo repetido, esto lo resolvemos con un id deterministico)
-func (m *MultiBatcher) FlushAll() error {
+// Flush manda todos los batchers pero no toca el wal ni ackea: los pendientes siguen esperando.
+// Se usa antes de reenviar un EOF, asi las cosas del cliente llegan antes que su EOF (tambien salen las
+// de otros clientes, que solo llegan antes). El commit lo hace el Done del EOF, con el EOF ya en pendientes:
+// si se commiteara aca, el snapshot del Sync guardaria el cliente cerrado sin el EOF en el wal, y si el nodo
+// se cae antes de reenviarlo, al volver lo toma como repetido y el EOF no sale nunca
+func (m *MultiBatcher) Flush() error {
 	for _, b := range m.batchers {
 		if err := b.Flush(); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// FlushAll manda todos los batchers, despues loggea lo pendiente en el wal y recien ahi lo ackea.
+// El orden importa: primero publicar, despues ackear. Si falla un publish no se ackea nada,
+// rabbit reentrega y se vuelve a batchear (puede salir algo repetido, esto lo resolvemos con un id deterministico)
+func (m *MultiBatcher) FlushAll() error {
+	if err := m.Flush(); err != nil {
+		return err
 	}
 	return m.commit()
 }

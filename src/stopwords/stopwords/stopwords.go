@@ -335,7 +335,7 @@ func (s *StopwordsFilter) sendEndOfRecords(header inner.Header) error {
 
 	// lo que quedo en los batches tiene que llegar antes que el EOF
 	// se vacian todos los buffers: salen tambien palabras de otros clientes, que solo llegan antes
-	if err := s.batches.FlushAll(); err != nil {
+	if err := s.batches.Flush(); err != nil {
 		return err
 	}
 
