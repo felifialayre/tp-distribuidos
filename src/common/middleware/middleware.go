@@ -61,8 +61,9 @@ type MultiRabbitMiddleware interface {
 
 	// AddOutputQueue Declara una Queue para producción
 	AddOutputQueue(name string) error
-	// AddOutputExchange Declara un Exchange para producción
-	AddOutputExchange(name string, kind ExchangeKind) error
+	// AddOutputExchange Declara un Exchange para producción y las colas de los que consumen esas keys.
+	// keys nil si las colas ya existen seguro (por ej, resultados al gateway, que declara la suya antes de aceptar clientes)
+	AddOutputExchange(name string, kind ExchangeKind, keys []string) error
 
 	// SendToQueue Envía a la Queue por su nombre
 	SendToQueue(name string, msg Message) error

@@ -113,7 +113,7 @@ func (f *AboveAverageFilter) setUpRabbitCommunication(config Config) (middleware
 		mom.Close()
 		return nil, err
 	}
-	if err := mom.AddOutputExchange(config.OutputGatewayExchange, middleware.Direct); err != nil {
+	if err := mom.AddOutputExchange(config.OutputGatewayExchange, middleware.Direct, nil); err != nil {
 		mom.Close()
 		return nil, err
 	}

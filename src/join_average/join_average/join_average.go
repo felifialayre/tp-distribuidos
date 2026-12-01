@@ -108,7 +108,7 @@ func (j *JoinAverage) setUpRabbitCommunication(config Config) (middleware.MultiR
 		mom.Close()
 		return nil, err
 	}
-	if err := mom.AddOutputExchange(j.outputExchange, middleware.Direct); err != nil {
+	if err := mom.AddOutputExchange(j.outputExchange, middleware.Direct, j.aboveAverageKeys); err != nil {
 		mom.Close()
 		return nil, err
 	}

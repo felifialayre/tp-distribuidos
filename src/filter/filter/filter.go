@@ -92,15 +92,15 @@ func (f *Filter) setUpRabbitCommunication(config FilterConfig) (middleware.Multi
 		mom.Close()
 		return nil, err
 	}
-	if err := mom.AddOutputExchange(config.OutputGatewayExchange, middleware.Direct); err != nil {
+	if err := mom.AddOutputExchange(config.OutputGatewayExchange, middleware.Direct, nil); err != nil {
 		mom.Close()
 		return nil, err
 	}
-	if err := mom.AddOutputExchange(config.OutputStopwordsExchange, middleware.Direct); err != nil {
+	if err := mom.AddOutputExchange(config.OutputStopwordsExchange, middleware.Direct, f.outputStopwordsKeys); err != nil {
 		mom.Close()
 		return nil, err
 	}
-	if err := mom.AddOutputExchange(config.OutputIDownloaderExchange, middleware.Direct); err != nil {
+	if err := mom.AddOutputExchange(config.OutputIDownloaderExchange, middleware.Direct, f.outputIDownloaderKeys); err != nil {
 		mom.Close()
 		return nil, err
 	}

@@ -116,9 +116,7 @@ func (middleware *multiMiddleware) AddInputExchange(exchangeName string, kind Ex
 	if err != nil {
 		return errors.Join(middleware.toMiddlewareError(err), channel.Close())
 	}
-	// cola exclusiva con nombre exchange.keys para identificarla en la UI de rabbit
-	queueName := exchangeName + "." + strings.Join(keys, ",")
-	queue, err := channel.QueueDeclare(queueName, durable, false, false, false, nil)
+	queue, err := channel.QueueDeclare(queueName(exchangeName, keys), durable, false, false, false, nil)
 	if err != nil {
 		return errors.Join(middleware.toMiddlewareError(err), channel.Close())
 	}
@@ -148,12 +146,33 @@ func (middleware *multiMiddleware) AddOutputQueue(name string) error {
 	return middleware.toMiddlewareError(err)
 }
 
-func (middleware *multiMiddleware) AddOutputExchange(name string, kind ExchangeKind) error {
+// AddOutputExchange declara el exchange y, por cada key, la cola del que la consume (con el mismo nombre
+// y parametros que en AddInputExchange) bindeada a esa key. Si se publica antes de que el consumidor
+// arranque y declare su cola, rabbit tira el mensaje por no tener a donde rutearlo y igual lo confirma.
+// Declarar una cola que ya existe con los mismos parametros no hace nada, da igual quien arranca primero
+func (middleware *multiMiddleware) AddOutputExchange(name string, kind ExchangeKind, keys []string) error {
 	if middleware.consuming {
 		return ErrMessageMiddlewareConsuming
 	}
-	err := middleware.sendChannel.ExchangeDeclare(name, kind.amqpKind(), durable, false, false, false, nil)
-	return middleware.toMiddlewareError(err)
+	if err := middleware.sendChannel.ExchangeDeclare(name, kind.amqpKind(), durable, false, false, false, nil); err != nil {
+		return middleware.toMiddlewareError(err)
+	}
+	for _, key := range keys {
+		queue, err := middleware.sendChannel.QueueDeclare(queueName(name, []string{key}), durable, false, false, false, nil)
+		if err != nil {
+			return middleware.toMiddlewareError(err)
+		}
+		if err := middleware.sendChannel.QueueBind(queue.Name, key, name, false, nil); err != nil {
+			return middleware.toMiddlewareError(err)
+		}
+	}
+	return nil
+}
+
+// queueName es el nombre de la cola de un consumidor de exchange: exchange.keys, se ve asi en la UI de rabbit.
+// La usan el que consume y el que publica, tiene que dar lo mismo en los dos lados
+func queueName(exchange string, keys []string) string {
+	return exchange + "." + strings.Join(keys, ",")
 }
 
 func (middleware *multiMiddleware) SendToQueue(name string, msg Message) error {

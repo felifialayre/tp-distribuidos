@@ -31,13 +31,14 @@ type GatewayConfig struct {
 }
 
 type Gateway struct {
-	config   GatewayConfig
-	listener net.Listener
-	mom      middleware.MultiRabbitMiddleware
-	clients  map[string]*clientHandler
-	mutex    sync.Mutex
-	closing  bool
-	wg       sync.WaitGroup
+	config     GatewayConfig
+	listener   net.Listener
+	mom        middleware.MultiRabbitMiddleware
+	clients    map[string]*clientHandler
+	filterKeys []string
+	mutex      sync.Mutex
+	closing    bool
+	wg         sync.WaitGroup
 }
 
 func NewGateway(config GatewayConfig) (*Gateway, error) {
@@ -63,8 +64,12 @@ func NewGateway(config GatewayConfig) (*Gateway, error) {
 		clients:  make(map[string]*clientHandler),
 		closing:  false,
 	}
+	g.filterKeys = make([]string, config.FilterAmount)
+	for i := range g.filterKeys {
+		g.filterKeys[i] = fmt.Sprintf("%s_%d", config.FilterPrefix, i)
+	}
 
-	if err := mom.AddOutputExchange(config.FilterExchange, middleware.Direct); err != nil {
+	if err := mom.AddOutputExchange(config.FilterExchange, middleware.Direct, g.filterKeys); err != nil {
 		mom.Close()
 		listener.Close()
 		return nil, err
@@ -131,17 +136,13 @@ func (g *Gateway) addClient(conn net.Conn) (*clientHandler, bool) {
 	if g.closing {
 		return nil, false
 	}
-	keys := make([]string, g.config.FilterAmount)
-	for i := range keys {
-		keys[i] = fmt.Sprintf("%s_%d", g.config.FilterPrefix, i)
-	}
 	client := newClientHandler(
 		uuid.NewString(),
 		g.config.GatewayID,
 		conn,
 		g.mom,
 		g.config.FilterExchange,
-		keys,
+		g.filterKeys,
 		g.config.JoinAmount,
 		g.config.AboveAverageAmount,
 		g.config.IDownloaderAmount,

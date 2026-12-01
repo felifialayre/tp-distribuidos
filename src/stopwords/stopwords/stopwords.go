@@ -156,15 +156,15 @@ func (s *StopwordsFilter) setUpRabbitCommunication(config Config) (middleware.Mu
 		mom.Close()
 		return nil, err
 	}
-	if err := mom.AddOutputExchange(s.outputJoinExchange, middleware.Direct); err != nil {
+	if err := mom.AddOutputExchange(s.outputJoinExchange, middleware.Direct, s.outputJoinKeys); err != nil {
 		mom.Close()
 		return nil, err
 	}
-	if err := mom.AddOutputExchange(s.outputAccumulatorExchange, middleware.Direct); err != nil {
+	if err := mom.AddOutputExchange(s.outputAccumulatorExchange, middleware.Direct, s.outputAccumulatorKeys); err != nil {
 		mom.Close()
 		return nil, err
 	}
-	if err := mom.AddOutputExchange(s.outputAboveAverageExchange, middleware.Direct); err != nil {
+	if err := mom.AddOutputExchange(s.outputAboveAverageExchange, middleware.Direct, s.outputAboveAverageKeys); err != nil {
 		mom.Close()
 		return nil, err
 	}

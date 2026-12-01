@@ -116,7 +116,7 @@ func (r *Reducer) setUpRabbitCommunication(config Config) (middleware.MultiRabbi
 		mom.Close()
 		return nil, err
 	}
-	if err := mom.AddOutputExchange(r.outputExchange, middleware.Direct); err != nil {
+	if err := mom.AddOutputExchange(r.outputExchange, middleware.Direct, r.sorterKeys); err != nil {
 		mom.Close()
 		return nil, err
 	}

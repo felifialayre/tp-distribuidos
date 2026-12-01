@@ -138,11 +138,11 @@ func (a *Accumulator) setUpRabbitCommunication(config Config) (middleware.MultiR
 		mom.Close()
 		return nil, err
 	}
-	if err := mom.AddOutputExchange(a.outputExchange, middleware.Direct); err != nil {
+	if err := mom.AddOutputExchange(a.outputExchange, middleware.Direct, a.reducerKeys); err != nil {
 		mom.Close()
 		return nil, err
 	}
-	if err := mom.AddOutputExchange(a.joinAverageExchange, middleware.Direct); err != nil {
+	if err := mom.AddOutputExchange(a.joinAverageExchange, middleware.Direct, a.joinAverageKeys); err != nil {
 		mom.Close()
 		return nil, err
 	}
