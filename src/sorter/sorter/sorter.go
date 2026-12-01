@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"tp-distribuidos/common/barrier"
+	"tp-distribuidos/common/closed"
 	"tp-distribuidos/common/codec"
 	"tp-distribuidos/common/dedup"
 	"tp-distribuidos/common/middleware"
@@ -44,6 +45,7 @@ type Sorter struct {
 	reducerAmount int
 	outputGateway string
 	clients       map[string]*clientState
+	closed        *closed.Set // clientes que ya mandaron su top: lo que llegue de ellos se descarta
 	wal           *persistence.WAL
 	err           error // si fallo el wal o un publish: deja de procesar y ackear, Run lo devuelve y el nodo muere
 }
@@ -69,6 +71,7 @@ func NewSorter(config Config) (*Sorter, error) {
 		reducerAmount: config.ReducerAmount,
 		outputGateway: config.OutputGatewayExchange,
 		clients:       make(map[string]*clientState),
+		closed:        closed.New(),
 	}
 	// en el restore se aplica al estado y la salida se tira: ya se publico antes de loggear
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
@@ -184,11 +187,11 @@ func (s *Sorter) apply(data []byte) ([]output, error) {
 }
 
 func (s *Sorter) handleWordCounts(header inner.Header, counts []inner.WordCount, sender int) {
-	state := s.client(header.ClientID)
-	if state.reducers.Finished() {
+	if s.closed.Has(header.ClientID) {
 		slog.Warn("Descartado por cliente cerrado", "client", header.ClientID, "tipo", "wordCounts", "conteos", len(counts))
 		return // el cliente ya cerro, top repetido de un reducer que se cayo y volvio
 	}
+	state := s.client(header.ClientID)
 	// cada reducer manda un solo top parcial por cliente, asi que el emisor nombra al mensaje
 	if state.processed.Seen(uint64(sender)) {
 		slog.Info("Top parcial duplicado descartado", "client", header.ClientID, "reducer", sender, "conteos", len(counts))
@@ -202,10 +205,10 @@ func (s *Sorter) handleWordCounts(header inner.Header, counts []inner.WordCount,
 
 // handleEndOfRecords devuelve el top y el EOF para el gateway si con este EOF se completo el cliente
 func (s *Sorter) handleEndOfRecords(header inner.Header, sender int) []output {
-	state := s.client(header.ClientID)
-	if state.reducers.Finished() {
+	if s.closed.Has(header.ClientID) {
 		return nil // el cliente ya cerro, EOF repetido o tardio
 	}
+	state := s.client(header.ClientID)
 	state.reducers.Add(sender)
 	if !state.reducers.TryFinish() {
 		return nil
@@ -213,8 +216,9 @@ func (s *Sorter) handleEndOfRecords(header inner.Header, sender int) []output {
 	slog.Info("Top 20 ready", "client", header.ClientID)
 
 	items := state.top.Items()
-	state.top = nil // ya no llega nada mas de este cliente
-	state.processed = nil
+	// ya no llega nada mas de este cliente (salvo repetidos): se borra su estado y queda la lapida
+	delete(s.clients, header.ClientID)
+	s.closed.Add(header.ClientID)
 	var outputs []output
 	if len(items) > 0 {
 		outputs = append(outputs, output{gatewayID: header.GatewayID, body: inner.EncodeQ4Result(header, items, s.sorterID)})
@@ -235,23 +239,19 @@ func (s *Sorter) send(gatewayID string, body []byte) error {
 	return s.mom.Publish(s.outputGateway, []string{gatewayID}, middleware.Message{Body: string(body)})
 }
 
-// encodeState escribe el estado de todos los clientes para el snapshot del wal. top y processed
-// quedan en nil cuando el cliente cerro, por eso va un bool antes de cada uno
+// encodeState escribe el estado para el snapshot del wal: los clientes abiertos y las lapidas
+// de los cerrados. Antes poda las lapidas vencidas, asi tampoco quedan en disco
 func (s *Sorter) encodeState() []byte {
 	var w codec.Writer
 	w.Uint32(uint32(len(s.clients)))
 	for clientID, state := range s.clients {
 		w.String(clientID)
 		state.reducers.EncodeTo(&w)
-		w.Bool(state.top != nil)
-		if state.top != nil {
-			state.top.EncodeTo(&w)
-		}
-		w.Bool(state.processed != nil)
-		if state.processed != nil {
-			state.processed.EncodeTo(&w)
-		}
+		state.top.EncodeTo(&w)
+		state.processed.EncodeTo(&w)
 	}
+	s.closed.Prune()
+	s.closed.EncodeTo(&w)
 	return w.Bytes()
 }
 
@@ -261,18 +261,17 @@ func (s *Sorter) loadState(data []byte) error {
 	clients := make(map[string]*clientState)
 	for range r.Len() {
 		clientID := r.String()
-		state := &clientState{reducers: barrier.Decode(r)}
-		if r.Bool() {
-			state.top = ranking.Decode(r)
+		clients[clientID] = &clientState{
+			reducers:  barrier.Decode(r),
+			top:       ranking.Decode(r),
+			processed: dedup.Decode(r),
 		}
-		if r.Bool() {
-			state.processed = dedup.Decode(r)
-		}
-		clients[clientID] = state
 	}
+	closedClients := closed.Decode(r)
 	if err := r.Err(); err != nil {
 		return err
 	}
 	s.clients = clients
+	s.closed = closedClients
 	return nil
 }

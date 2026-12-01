@@ -43,12 +43,14 @@ test:
 	echo "Tiempo total: $$((elapsed / 60))m $$((elapsed % 60))s"; \
 	for d in output/client_*; do \
 		last=0; \
-		for q in q1 q3 q4 q5; do \
+		for q in q1 q2 q3 q4 q5; do \
+			[ -f $$d/$$q.csv ] || continue; \
 			m=$$(stat -f %m $$d/$$q.csv 2>/dev/null || stat -c %Y $$d/$$q.csv); \
 			[ $$m -gt $$last ] && last=$$m; \
 		done; \
+		[ $$last -gt 0 ] || continue; \
 		t=$$(( last - start )); \
-		echo "$$(basename $$d) sin q2 termino en $$((t / 60))m $$((t % 60))s"; \
+		echo "$$(basename $$d) ultimo resultado en $$((t / 60))m $$((t % 60))s"; \
 	done
 	$(PYTHON) scripts/compare.py
 .PHONY: test
