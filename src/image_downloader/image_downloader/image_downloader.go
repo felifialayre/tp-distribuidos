@@ -46,9 +46,10 @@ type Config struct {
 // tipos de entrada del wal: un byte con el tipo y despues el mensaje inner crudo. Hace falta el tipo
 // porque entryReceived y entryDone son el mismo mensaje (la biografia)
 const (
-	entryReceived byte = iota // llego una biografia
-	entryDone                 // se publico la biografia. si era la ultima, tambien el EndOfResults
-	entryEOF                  // llego el EOF de un filter. si completo, ya se mando el EndOfResults
+	entryReceived   byte = iota // llego una biografia
+	entryDone                   // se publico la biografia. si era la ultima, tambien el EndOfResults
+	entryEOF                    // llego el EOF de un filter. si completo, ya se mando el EndOfResults
+	entryDisconnect             // el cliente se desconecto sin terminar: se borra su estado
 )
 
 // job es una tarea (descarga de imágen) pendiente,
@@ -223,6 +224,13 @@ func (downloader *ImageDownloader) callback(msg middleware.Message, ack func(), 
 			return
 		}
 		downloader.onEndOfRecords(data, ack)
+	case inner.OpClientDisconnect:
+		if _, err := inner.DecodeClientDisconnect(data); err != nil {
+			slog.Error("Decodificando disconnect", "err", err)
+			nack()
+			return
+		}
+		downloader.onClientDisconnect(data, ack)
 	default:
 		slog.Error("Opcode inesperado", "op", op)
 		nack()
@@ -261,7 +269,13 @@ func (downloader *ImageDownloader) onBiography(header inner.Header, biography in
 }
 
 // process baja la imagen (sin lock) y publica. después actualiza la barrera.
+// Si el cliente se desconecto mientras la biografia esperaba en la cola de los workers no se baja
 func (downloader *ImageDownloader) process(j job) {
+	if downloader.clientClosed(j.header.ClientID) {
+		slog.Warn("Descartada biografia por cliente cerrado", "client", j.header.ClientID, "seq", j.header.Seq, "url", j.biography.URL)
+		j.ack()
+		return
+	}
 	if err := downloader.publishBiography(j.header, j.biography); err != nil {
 		downloader.fail(err)
 		return
@@ -299,6 +313,12 @@ func (downloader *ImageDownloader) onBiographyDone(j job) {
 		downloader.mutex.Unlock()
 		return
 	}
+	if downloader.closed.Has(j.header.ClientID) {
+		downloader.mutex.Unlock()
+		slog.Warn("Descartada biografia por cliente cerrado", "client", j.header.ClientID, "seq", j.header.Seq, "url", j.biography.URL)
+		j.ack() // se desconecto mientras se bajaba la imagen -> no se loggea, su estado ya no existe
+		return
+	}
 	err := downloader.handleLocked(entryDone, j.data)
 	downloader.mutex.Unlock()
 	if err != nil {
@@ -313,6 +333,17 @@ func (downloader *ImageDownloader) onBiographyDone(j job) {
 func (downloader *ImageDownloader) onEndOfRecords(data []byte, ack func()) {
 	downloader.mutex.Lock()
 	err := downloader.handleLocked(entryEOF, data)
+	downloader.mutex.Unlock()
+	if err != nil {
+		downloader.fail(err)
+		return
+	}
+	ack()
+}
+
+func (downloader *ImageDownloader) onClientDisconnect(data []byte, ack func()) {
+	downloader.mutex.Lock()
+	err := downloader.handleLocked(entryDisconnect, data)
 	downloader.mutex.Unlock()
 	if err != nil {
 		downloader.fail(err)
@@ -361,12 +392,18 @@ func (downloader *ImageDownloader) apply(entry []byte) (*inner.Header, error) {
 		if err != nil {
 			return nil, err
 		}
+		if downloader.closed.Has(header.ClientID) {
+			return nil, nil // el cliente ya cerro: no se le recrea el estado
+		}
 		downloader.clientLocked(header).pending[header.Seq] = waiting // en el restore ningun worker la tiene: espera la reentrega
 		return nil, nil
 	case entryDone:
 		header, _, err := inner.DecodeBiography(data)
 		if err != nil {
 			return nil, err
+		}
+		if downloader.closed.Has(header.ClientID) {
+			return nil, nil // el cliente ya cerro: no se le recrea el estado
 		}
 		state := downloader.clientLocked(header)
 		delete(state.pending, header.Seq)
@@ -383,6 +420,13 @@ func (downloader *ImageDownloader) apply(entry []byte) (*inner.Header, error) {
 		state := downloader.clientLocked(header)
 		state.filters.Add(sender)
 		return downloader.tryClose(state), nil
+	case entryDisconnect:
+		header, err := inner.DecodeClientDisconnect(data)
+		if err != nil {
+			return nil, err
+		}
+		downloader.handleDisconnectLocked(header)
+		return nil, nil
 	default:
 		return nil, fmt.Errorf("unknown wal entry %d", kind)
 	}
@@ -396,10 +440,30 @@ func (downloader *ImageDownloader) tryClose(state *clientState) *inner.Header {
 	}
 	// sin pendientes ningun worker tiene biografias de este cliente y no llega nada mas (salvo repetidos):
 	// se borra su estado y queda la lapida
-	delete(downloader.clients, state.header.ClientID)
-	downloader.closed.Add(state.header.ClientID)
+	downloader.forgetLocked(state.header.ClientID)
 	header := state.header
 	return &header
+}
+
+// handleDisconnectLocked borra el estado del cliente que se desconecto sin terminar de mandar sus
+// filas y deja la lapida.
+func (downloader *ImageDownloader) handleDisconnectLocked(header inner.Header) {
+	if downloader.closed.Has(header.ClientID) {
+		return // el cliente ya cerro, disconnect repetido o tardio
+	}
+	state, hadState := downloader.clients[header.ClientID]
+	pending := 0
+	if hadState {
+		pending = len(state.pending)
+	}
+	slog.Info("Cliente desconectado, borrando su estado", "client", header.ClientID, "tenia_estado", hadState, "pendientes", pending)
+	downloader.forgetLocked(header.ClientID)
+}
+
+// forgetLocked borra el estado del cliente y le deja la lapida, necesita el mutex tomado
+func (downloader *ImageDownloader) forgetLocked(clientID string) {
+	delete(downloader.clients, clientID)
+	downloader.closed.Add(clientID)
 }
 
 // fail deja de consumir sin ackear: el nodo muere, el monitor lo levanta y con el Restore sigue
@@ -411,6 +475,13 @@ func (downloader *ImageDownloader) fail(err error) {
 	}
 	downloader.mutex.Unlock()
 	_ = downloader.mom.StopConsuming()
+}
+
+// clientClosed dice si el cliente ya cerro (termino o se desconecto), lo usan los workers
+func (downloader *ImageDownloader) clientClosed(clientID string) bool {
+	downloader.mutex.Lock()
+	defer downloader.mutex.Unlock()
+	return downloader.closed.Has(clientID)
 }
 
 func (downloader *ImageDownloader) failed() bool {
