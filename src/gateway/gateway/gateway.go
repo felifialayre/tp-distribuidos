@@ -48,6 +48,8 @@ func NewGateway(config GatewayConfig) (*Gateway, error) {
 	middlewareSettings := middleware.ConnSettings{
 		Hostname: config.MomHost,
 		Port:     config.MomPort,
+		// publica una vez por fila y esperar cada confirmacion es muy lento. El gateway no tolera caidas
+		SkipConfirms: true,
 	}
 	mom, err := middleware.CreateMultiRabbitMiddleware(middlewareSettings)
 	if err != nil {

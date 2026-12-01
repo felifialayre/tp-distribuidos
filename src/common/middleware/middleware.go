@@ -20,6 +20,9 @@ type ConnSettings struct {
 	Hostname string
 	Port     int
 	Prefetch int
+	// sin confirms Publish vuelve con el mensaje en el buffer del socket, sin saber si rabbit lo guardo.
+	// Solo para el gateway, que no tolera caidas
+	SkipConfirms bool
 }
 
 type Middleware interface {

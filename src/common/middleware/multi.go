@@ -62,8 +62,15 @@ func (middleware *multiMiddleware) toMiddlewareError(err error) error {
 	return fmt.Errorf("%w: %v", ErrMessageMiddlewareMessage, err)
 }
 
-func newMultiRabbitMiddleware(connection *amqp.Connection, channel *amqp.Channel, prefetch int) *multiMiddleware {
-	return &multiMiddleware{connection: connection, sendChannel: channel, prefetch: prefetch, consuming: false, stopped: false}
+// con confirms el canal de envio queda en modo confirm: rabbit avisa cuando cada mensaje ya quedo
+// guardado en su cola, y Publish espera ese aviso
+func newMultiRabbitMiddleware(connection *amqp.Connection, channel *amqp.Channel, prefetch int, confirms bool) (*multiMiddleware, error) {
+	if confirms {
+		if err := channel.Confirm(false); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrMessageMiddlewareChannel, err)
+		}
+	}
+	return &multiMiddleware{connection: connection, sendChannel: channel, prefetch: prefetch, consuming: false, stopped: false}, nil
 }
 
 func (middleware *multiMiddleware) AddInputQueue(queueName string, callback Callback) error {
@@ -154,33 +161,59 @@ func (middleware *multiMiddleware) SendToQueue(name string, msg Message) error {
 		return ErrMessageMiddlewareDisconnected
 	}
 	middleware.sendMutex.Lock()
-	defer middleware.sendMutex.Unlock()
-	err := middleware.sendChannel.Publish("", name, false, false, amqp.Publishing{
+	confirm, err := middleware.sendChannel.PublishWithDeferredConfirm("", name, false, false, amqp.Publishing{
 		DeliveryMode: amqp.Persistent,
 		ContentType:  "text/plain",
 		Body:         []byte(msg.Body),
 	})
-	return middleware.toMiddlewareError(err)
+	middleware.sendMutex.Unlock()
+	if err != nil {
+		return middleware.toMiddlewareError(err)
+	}
+	return waitConfirms([]*amqp.DeferredConfirmation{confirm})
 }
 
 func (middleware *multiMiddleware) Publish(exchange string, keys []string, msg Message) error {
 	if middleware.connection.IsClosed() || middleware.sendChannel.IsClosed() {
 		return ErrMessageMiddlewareDisconnected
 	}
+	// se publica con el mutex y se espera la confirmacion afuera, asi los workers que publican a la vez
+	// no se esperan entre ellos
 	middleware.sendMutex.Lock()
-	defer middleware.sendMutex.Unlock()
 	var errs error
+	confirms := make([]*amqp.DeferredConfirmation, 0, len(keys))
 	for _, key := range keys {
-		err := middleware.sendChannel.Publish(exchange, key, false, false, amqp.Publishing{
+		confirm, err := middleware.sendChannel.PublishWithDeferredConfirm(exchange, key, false, false, amqp.Publishing{
 			DeliveryMode: amqp.Persistent,
 			ContentType:  "text/plain",
 			Body:         []byte(msg.Body),
 		})
 		if err != nil {
 			errs = errors.Join(errs, fmt.Errorf("%w: exchange=%q key=%q: %v", ErrMessageMiddlewarePublish, exchange, key, err))
+			continue
+		}
+		confirms = append(confirms, confirm)
+	}
+	middleware.sendMutex.Unlock()
+	if errs != nil {
+		return errs
+	}
+	return waitConfirms(confirms)
+}
+
+// waitConfirms espera a que rabbit confirme cada mensaje. Sin esto Publish vuelve con el mensaje en el
+// buffer del socket: si el nodo se cae ahi, ya lo anoto en el wal como procesado y el mensaje se pierde.
+// Recien con la confirmacion la responsabilidad pasa a rabbit
+func waitConfirms(confirms []*amqp.DeferredConfirmation) error {
+	for _, confirm := range confirms {
+		if confirm == nil {
+			continue // el canal no esta en modo confirm (SkipConfirms)
+		}
+		if !confirm.Wait() { // false si rabbit lo rechazo o si se cayo el canal antes de confirmar
+			return fmt.Errorf("%w: rabbit did not confirm the message", ErrMessageMiddlewarePublish)
 		}
 	}
-	return errs
+	return nil
 }
 
 type pendingDelivery struct {

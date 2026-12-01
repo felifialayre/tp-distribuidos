@@ -42,7 +42,12 @@ func CreateMultiRabbitMiddleware(connectionSettings ConnSettings) (MultiRabbitMi
 	if prefetch < 1 {
 		prefetch = DefaultPrefetch
 	}
-	return newMultiRabbitMiddleware(rabbitChannel.connection, rabbitChannel.channel, prefetch), nil
+	middleware, err := newMultiRabbitMiddleware(rabbitChannel.connection, rabbitChannel.channel, prefetch, !connectionSettings.SkipConfirms)
+	if err != nil {
+		rabbitChannel.connection.Close()
+		return nil, err
+	}
+	return middleware, nil
 }
 
 func connect(connectionSettings ConnSettings) (*rabbitMQChannel, error) {
