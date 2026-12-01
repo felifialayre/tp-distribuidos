@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"tp-distribuidos/common/barrier"
+	"tp-distribuidos/common/closed"
 	"tp-distribuidos/common/codec"
 	"tp-distribuidos/common/dedup"
 	"tp-distribuidos/common/middleware"
@@ -49,6 +50,7 @@ type AboveAverageFilter struct {
 	stopwordsAmount       int
 	outputGatewayExchange string
 	clients               map[string]*clientState
+	closed                *closed.Set // clientes que ya mandaron su resultado: lo que llegue de ellos se descarta
 	wal                   *persistence.WAL
 	err                   error
 }
@@ -74,6 +76,7 @@ func NewAboveAverageFilter(config Config) (*AboveAverageFilter, error) {
 		stopwordsAmount:       config.StopwordsAmount,
 		outputGatewayExchange: config.OutputGatewayExchange,
 		clients:               make(map[string]*clientState),
+		closed:                closed.New(),
 	}
 	// en el restore se aplica al estado y la salida se tira: ya se publico antes de loggear
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
@@ -181,11 +184,11 @@ func (f *AboveAverageFilter) apply(data []byte) ([]output, error) {
 		}
 		// viene un batch de articulos, pueden ser de distintos clientes
 		for _, a := range batch {
-			state := f.client(a.Header.ClientID)
-			if state.stopwords.Finished() {
+			if f.closed.Has(a.Header.ClientID) {
 				slog.Warn("Descartado por cliente cerrado", "client", a.Header.ClientID, "tipo", "q5Article", "url", a.Article.URL)
 				continue // el cliente ya cerro, mensaje repetido/diferido
 			}
+			state := f.client(a.Header.ClientID)
 			if state.processed.Seen(a.Header.Seq) {
 				slog.Info("Articulo duplicado descartado", "client", a.Header.ClientID, "seq", a.Header.Seq, "url", a.Article.URL)
 				continue
@@ -199,10 +202,10 @@ func (f *AboveAverageFilter) apply(data []byte) ([]output, error) {
 		if err != nil {
 			return nil, err
 		}
-		state := f.client(header.ClientID)
-		if state.stopwords.Finished() {
+		if f.closed.Has(header.ClientID) {
 			return nil, nil // el cliente ya cerro, mensaje repetido/diferido
 		}
+		state := f.client(header.ClientID)
 		state.stopwords.Add(sender)
 		return f.tryFilter(header), nil
 	case inner.OpAverage:
@@ -210,10 +213,10 @@ func (f *AboveAverageFilter) apply(data []byte) ([]output, error) {
 		if err != nil {
 			return nil, err
 		}
-		state := f.client(header.ClientID)
-		if state.stopwords.Finished() {
+		if f.closed.Has(header.ClientID) {
 			return nil, nil // el cliente ya cerro, promedio repetido o tardio
 		}
+		state := f.client(header.ClientID)
 		state.average = &average // asignar el mismo promedio dos veces no cambia nada
 		return f.tryFilter(header), nil
 	default:
@@ -239,9 +242,9 @@ func (f *AboveAverageFilter) tryFilter(header inner.Header) []output {
 		}
 	}
 	slog.Info("Q5 filtered", "client", header.ClientID, "articles", len(state.articles), "above", len(above))
-	state.articles = nil
-	// ya no llega nada mas de este cliente
-	state.processed = nil
+	// ya no llega nada mas de este cliente (salvo repetidos): se borra su estado y queda la lapida
+	delete(f.clients, header.ClientID)
+	f.closed.Add(header.ClientID)
 
 	var outputs []output
 	for index := 0; len(above) > 0; index++ {
@@ -265,8 +268,8 @@ func (f *AboveAverageFilter) send(gatewayID string, body []byte) error {
 	return f.mom.Publish(f.outputGatewayExchange, []string{gatewayID}, middleware.Message{Body: string(body)})
 }
 
-// encodeState escribe el estado de todos los clientes para el snapshot del wal. average y processed
-// quedan en nil (hasta que llega el promedio / cuando el cliente cerro), por eso va un bool antes de cada uno
+// encodeState escribe el estado de los clientes abiertos y los cerrados para el snapshot del wal.
+// average es nil hasta que llega el promedio, por eso va un bool antes
 func (f *AboveAverageFilter) encodeState() []byte {
 	var w codec.Writer
 	w.Uint32(uint32(len(f.clients)))
@@ -282,11 +285,10 @@ func (f *AboveAverageFilter) encodeState() []byte {
 		if state.average != nil {
 			w.Float64(state.average.Value)
 		}
-		w.Bool(state.processed != nil)
-		if state.processed != nil {
-			state.processed.EncodeTo(&w)
-		}
+		state.processed.EncodeTo(&w)
 	}
+	f.closed.Prune()
+	f.closed.EncodeTo(&w)
 	return w.Bytes()
 }
 
@@ -307,14 +309,14 @@ func (f *AboveAverageFilter) loadState(data []byte) error {
 		if r.Bool() {
 			state.average = &inner.Average{Value: r.Float64()}
 		}
-		if r.Bool() {
-			state.processed = dedup.Decode(r)
-		}
+		state.processed = dedup.Decode(r)
 		clients[clientID] = state
 	}
+	closedClients := closed.Decode(r)
 	if err := r.Err(); err != nil {
 		return err
 	}
 	f.clients = clients
+	f.closed = closedClients
 	return nil
 }

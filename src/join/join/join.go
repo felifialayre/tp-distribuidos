@@ -7,6 +7,7 @@ import (
 
 	"tp-distribuidos/common/barrier"
 	"tp-distribuidos/common/batch"
+	"tp-distribuidos/common/closed"
 	"tp-distribuidos/common/codec"
 	"tp-distribuidos/common/dedup"
 	"tp-distribuidos/common/middleware"
@@ -68,6 +69,7 @@ type Join struct {
 	gatewayBatcher *batch.Batcher[inner.Header, string]
 	batches        *batch.MultiBatcher // maneja cuando mandar y los acks
 	clients        map[string]*clientState
+	closed         *closed.Set // clientes que ya mandaron su EndOfResults: lo que llegue de ellos se descarta
 	wal            *persistence.WAL
 	err            error // si fallo un publish o el wal el nodo tiene que morir sin ackear nada mas
 }
@@ -90,6 +92,7 @@ func NewJoin(config Config) (*Join, error) {
 		stopwordsAmount:       config.StopwordsAmount,
 		outputGatewayExchange: config.OutputGatewayExchange,
 		clients:               make(map[string]*clientState),
+		closed:                closed.New(),
 	}
 	// en el restore se aplica al estado y la salida se tira: ya se publico antes de loggear
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
@@ -220,11 +223,11 @@ func (j *Join) handleLangWords(group inner.LangWordGroup) []q3Word {
 	if group.Lang != "en" && group.Lang != "fr" {
 		return nil
 	}
-	state := j.client(header.ClientID)
-	if state.stopwords.Finished() {
+	if j.closed.Has(header.ClientID) {
 		slog.Warn("Descartado por cliente cerrado", "client", group.Header.ClientID, "tipo", "langWords", "lang", group.Lang, "palabras", len(group.Words))
 		return nil // el cliente ya cerro, palabras repetidas de un stopwords que se cayo y volvio
 	}
+	state := j.client(header.ClientID)
 	if state.processed.Seen(header.Seq) {
 		slog.Info("Grupo de palabras duplicado descartado", "client", header.ClientID, "seq", header.Seq, "lang", group.Lang, "palabras", len(group.Words))
 		return nil
@@ -254,17 +257,17 @@ func (j *Join) publishQ3Result(header inner.Header, words []string) error {
 
 // handleEndOfRecords devuelve true si con este EOF se completo el cliente
 func (j *Join) handleEndOfRecords(header inner.Header, sender int) bool {
-	state := j.client(header.ClientID)
-	if state.stopwords.Finished() {
+	if j.closed.Has(header.ClientID) {
 		return false // el cliente ya cerro, EOF repetido o tardio
 	}
+	state := j.client(header.ClientID)
 	state.stopwords.Add(sender)
 	if !state.stopwords.TryFinish() {
 		return false // faltan replicas de stopwords por terminar
 	}
-	state.words = nil
-	// ya no llega nada mas de este cliente
-	state.processed = nil
+	// ya no llega nada mas de este cliente (salvo repetidos): se borra su estado y queda la lapida
+	delete(j.clients, header.ClientID)
+	j.closed.Add(header.ClientID)
 	return true
 }
 
@@ -281,8 +284,7 @@ func (j *Join) send(gatewayID string, body []byte) error {
 	return j.mom.Publish(j.outputGatewayExchange, []string{gatewayID}, middleware.Message{Body: string(body)})
 }
 
-// encodeState escribe el estado de todos los clientes para el snapshot del wal. words y processed
-// quedan en nil cuando el cliente cerro, por eso va un bool antes de cada uno.
+// encodeState escribe el estado de los clientes abiertos y los cerrados para el snapshot del wal.
 // el MultiBatcher no se guarda: Sync solo se llama desde commit(), con los batches ya mandados
 func (j *Join) encodeState() []byte {
 	var w codec.Writer
@@ -290,21 +292,17 @@ func (j *Join) encodeState() []byte {
 	for clientID, state := range j.clients {
 		w.String(clientID)
 		state.stopwords.EncodeTo(&w)
-		w.Bool(state.words != nil)
-		if state.words != nil {
-			w.Uint32(uint32(len(state.words)))
-			for word, langs := range state.words {
-				w.String(word)
-				w.Bool(langs.en)
-				w.Bool(langs.fr)
-				w.Bool(langs.sent)
-			}
+		w.Uint32(uint32(len(state.words)))
+		for word, langs := range state.words {
+			w.String(word)
+			w.Bool(langs.en)
+			w.Bool(langs.fr)
+			w.Bool(langs.sent)
 		}
-		w.Bool(state.processed != nil)
-		if state.processed != nil {
-			state.processed.EncodeTo(&w)
-		}
+		state.processed.EncodeTo(&w)
 	}
+	j.closed.Prune()
+	j.closed.EncodeTo(&w)
 	return w.Bytes()
 }
 
@@ -315,22 +313,20 @@ func (j *Join) loadState(data []byte) error {
 	for range r.Len() {
 		clientID := r.String()
 		state := &clientState{stopwords: barrier.Decode(r)}
-		if r.Bool() {
-			n := r.Len()
-			state.words = make(map[string]languages, n)
-			for range n {
-				word := r.String()
-				state.words[word] = languages{en: r.Bool(), fr: r.Bool(), sent: r.Bool()}
-			}
+		n := r.Len()
+		state.words = make(map[string]languages, n)
+		for range n {
+			word := r.String()
+			state.words[word] = languages{en: r.Bool(), fr: r.Bool(), sent: r.Bool()}
 		}
-		if r.Bool() {
-			state.processed = dedup.Decode(r)
-		}
+		state.processed = dedup.Decode(r)
 		clients[clientID] = state
 	}
+	closedClients := closed.Decode(r)
 	if err := r.Err(); err != nil {
 		return err
 	}
 	j.clients = clients
+	j.closed = closedClients
 	return nil
 }
