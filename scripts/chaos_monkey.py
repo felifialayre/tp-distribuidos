@@ -17,6 +17,9 @@ import subprocess
 import time
 
 EXCLUDED = ('rabbitmq', 'client_', 'gateway')
+# los monitors se reviven entre ellos y son los unicos que reviven al resto: si mueren todos a la vez
+# no vuelve nadie. Eso esta fuera de lo que se tolera, asi que siempre se deja al menos uno vivo
+MONITOR = 'monitor_'
 
 
 def running_services():
@@ -50,14 +53,25 @@ def main():
     while True:
         time.sleep(args.interval)
         now = time.time()
-        candidates = [s for s in running_services()
+        running = running_services()
+        monitors_alive = sum(1 for s in running if s.startswith(MONITOR))
+        candidates = [s for s in running
                       if s.startswith(args.only) and not (excluded and s.startswith(excluded))
                       and now - last_kill.get(s, 0) >= args.cooldown]
         if not candidates:
-            print('no hay nada para matar')
+            print('no hay nada para matar', flush=True)
             continue
-        for service in random.sample(candidates, min(args.count, len(candidates))):
+        random.shuffle(candidates)
+        killed = 0
+        for service in candidates:
+            if killed == args.count:
+                break
+            if service.startswith(MONITOR):
+                if monitors_alive <= 1:
+                    continue  # es el ultimo monitor vivo
+                monitors_alive -= 1
             kill(service)
+            killed += 1
             last_kill[service] = time.time()
             print(f'{time.strftime("%H:%M:%S")} mate a {service}', flush=True)
 

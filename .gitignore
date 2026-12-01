@@ -19,3 +19,5 @@ expected/
 # venv y cache de los scripts de test
 .venv-test/
 __pycache__/
+# logs de las corridas de make test / test-chaos
+logs/

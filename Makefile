@@ -29,45 +29,28 @@ expected: $(EXPECTED_PYTHON)
 	$(EXPECTED_PYTHON) scripts/expected.py
 .PHONY: expected
 
-# corre todo de cero, espera a que terminen los clientes y compara output/ contra expected/
+# configuracion del chaos monkey para make test-chaos, ej: make test-chaos INTERVAL=3 COUNT=2 ONLY=stopwords
+INTERVAL ?= 5    # segundos entre cada ataque del chaos monkey
+COUNT ?= 1       # cuantos nodos mata en cada ataque
+COOLDOWN ?= 15   # segundos minimos antes de volver a matar al mismo nodo (cuenta desde que se lo mato)
+DELAY ?= 10      # segundos que espera antes del primer ataque, para que todo arranque
+ONLY ?=          # solo mata servicios que empiecen con esto (ej. stopwords). Vacio: todos
+EXCLUDE ?=       # no mata los que empiecen con esto, separados por coma (ej. monitor,join_)
+TIMEOUT ?= 7200  # segundos maximos esperando a los clientes: si se pasa los corta y la comparacion falla
+TEST_ENV = PYTHON=$(PYTHON) INTERVAL=$(INTERVAL) COUNT=$(COUNT) COOLDOWN=$(COOLDOWN) DELAY=$(DELAY) ONLY=$(ONLY) EXCLUDE=$(EXCLUDE) TIMEOUT=$(TIMEOUT)
+
+# corre todo de cero, espera a los clientes, muestra un resumen por nodo y compara output/ contra expected/.
+# Regenera el compose y expected/ solo si hace falta. Los logs quedan en logs/<fecha-hora>/ (ver scripts/run_test.sh)
 test:
-	docker compose down
-	docker compose up --build --remove-orphans --detach
-	@start=$$(date +%s); \
-	for c in $$(docker compose config --services | grep '^client_'); do \
-		( docker compose wait $$c > /dev/null; t=$$(( $$(date +%s) - start )); \
-		  echo "$$c termino en $$((t / 60))m $$((t % 60))s" ) & \
-	done; \
-	wait; \
-	elapsed=$$(( $$(date +%s) - start )); \
-	echo "Tiempo total: $$((elapsed / 60))m $$((elapsed % 60))s"; \
-	for d in output/client_*; do \
-		last=0; \
-		for q in q1 q2 q3 q4 q5; do \
-			[ -f $$d/$$q.csv ] || continue; \
-			m=$$(stat -f %m $$d/$$q.csv 2>/dev/null || stat -c %Y $$d/$$q.csv); \
-			[ $$m -gt $$last ] && last=$$m; \
-		done; \
-		[ $$last -gt 0 ] || continue; \
-		t=$$(( last - start )); \
-		echo "$$(basename $$d) ultimo resultado en $$((t / 60))m $$((t % 60))s"; \
-	done
-	$(PYTHON) scripts/compare.py
+	@CHAOS=0 $(TEST_ENV) scripts/run_test.sh
 .PHONY: test
 
-# mata contenedores al azar (ver scripts/chaos_monkey.py)
+# lo mismo con el chaos monkey matando nodos mientras corre
+test-chaos:
+	@CHAOS=1 $(TEST_ENV) scripts/run_test.sh
+.PHONY: test-chaos
+
+# mata contenedores al azar sobre lo que ya esta corriendo (ver scripts/chaos_monkey.py)
 chaos:
 	$(PYTHON) scripts/chaos_monkey.py $(ARGS)
 .PHONY: chaos
-
-# make test con el chaos monkey matando nodos mientras corre, y compara con expected.
-# ARGS va al chaos monkey, ej: make test-chaos ARGS="--only sorter --interval 3"
-test-chaos:
-	@$(PYTHON) scripts/chaos_monkey.py --delay 10 --interval 4 $(ARGS) & chaos=$$!; \
-	$(MAKE) test; status=$$?; \
-	kill $$chaos 2>/dev/null; \
-	if [ $$status -ne 0 ]; then \
-		echo "si solo falla q2 por una fila con/sin imagen suele ser Wikimedia (429, timeout): repetir antes de investigar"; \
-	fi; \
-	exit $$status
-.PHONY: test-chaos
