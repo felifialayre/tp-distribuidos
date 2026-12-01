@@ -181,6 +181,13 @@ func (s *Sorter) apply(data []byte) ([]output, error) {
 			return nil, err
 		}
 		return s.handleEndOfRecords(header, sender), nil
+	case inner.OpClientDisconnect:
+		header, err := inner.DecodeClientDisconnect(data)
+		if err != nil {
+			return nil, err
+		}
+		s.handleClientDisconnect(header)
+		return nil, nil
 	default:
 		return nil, inner.ErrUnexpectedOpcode
 	}
@@ -224,6 +231,17 @@ func (s *Sorter) handleEndOfRecords(header inner.Header, sender int) []output {
 		outputs = append(outputs, output{gatewayID: header.GatewayID, body: inner.EncodeQ4Result(header, items, s.sorterID)})
 	}
 	return append(outputs, output{gatewayID: header.GatewayID, body: inner.EncodeEndOfResults(header, inner.Q4, s.sorterID)})
+}
+
+// handleClientDisconnect borra el estado del cliente que se desconecto sin terminar de mandar sus filas
+func (s *Sorter) handleClientDisconnect(header inner.Header) {
+	if s.closed.Has(header.ClientID) {
+		return // el cliente ya cerro, disconnect repetido o tardio
+	}
+	_, hadState := s.clients[header.ClientID]
+	slog.Info("Cliente desconectado, borrando su estado", "client", header.ClientID, "tenia_estado", hadState)
+	delete(s.clients, header.ClientID)
+	s.closed.Add(header.ClientID)
 }
 
 func (s *Sorter) client(clientID string) *clientState {

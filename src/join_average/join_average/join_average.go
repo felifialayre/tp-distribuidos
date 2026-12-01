@@ -179,14 +179,23 @@ func (j *JoinAverage) apply(data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if op != inner.OpPartialAverage {
+	switch op {
+	case inner.OpPartialAverage:
+		header, partial, sender, err := inner.DecodePartialAverage(data)
+		if err != nil {
+			return nil, err
+		}
+		return j.handlePartialAverage(header, partial, sender), nil
+	case inner.OpClientDisconnect:
+		header, err := inner.DecodeClientDisconnect(data)
+		if err != nil {
+			return nil, err
+		}
+		j.handleClientDisconnect(header)
+		return nil, nil
+	default:
 		return nil, inner.ErrUnexpectedOpcode
 	}
-	header, partial, sender, err := inner.DecodePartialAverage(data)
-	if err != nil {
-		return nil, err
-	}
-	return j.handlePartialAverage(header, partial, sender), nil
 }
 
 // guarda el parcial de un accumulator; con los de todos devuelve el total para los above average filters
@@ -225,6 +234,16 @@ func (j *JoinAverage) handlePartialAverage(header inner.Header, partial inner.Pa
 	slog.Info("Average ready", "client", header.ClientID, "average", average.Value, "abstracts", abstracts)
 
 	return inner.EncodeAverage(header, average)
+}
+
+func (j *JoinAverage) handleClientDisconnect(header inner.Header) {
+	if j.closed.Has(header.ClientID) {
+		return // el cliente ya cerro, disconnect repetido o tardio
+	}
+	_, hadState := j.clients[header.ClientID]
+	slog.Info("Cliente desconectado, borrando su estado", "client", header.ClientID, "tenia_estado", hadState)
+	delete(j.clients, header.ClientID)
+	j.closed.Add(header.ClientID)
 }
 
 // encodeState escribe el estado de los clientes abiertos y los cerrados para el snapshot del wal

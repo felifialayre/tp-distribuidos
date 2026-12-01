@@ -219,6 +219,13 @@ func (f *AboveAverageFilter) apply(data []byte) ([]output, error) {
 		state := f.client(header.ClientID)
 		state.average = &average // asignar el mismo promedio dos veces no cambia nada
 		return f.tryFilter(header), nil
+	case inner.OpClientDisconnect:
+		header, err := inner.DecodeClientDisconnect(data)
+		if err != nil {
+			return nil, err
+		}
+		f.handleClientDisconnect(header)
+		return nil, nil
 	default:
 		return nil, inner.ErrUnexpectedOpcode
 	}
@@ -253,6 +260,17 @@ func (f *AboveAverageFilter) tryFilter(header inner.Header) []output {
 		outputs = append(outputs, output{gatewayID: header.GatewayID, body: inner.EncodeQ5Result(header, chunk, f.aboveAverageID, index)})
 	}
 	return append(outputs, output{gatewayID: header.GatewayID, body: inner.EncodeEndOfResults(header, inner.Q5, f.aboveAverageID)})
+}
+
+// handleClientDisconnect borra el estado del cliente que se desconecto sin terminar de mandar sus filas
+func (f *AboveAverageFilter) handleClientDisconnect(header inner.Header) {
+	if f.closed.Has(header.ClientID) {
+		return // el cliente ya cerro, disconnect repetido o tardio
+	}
+	_, hadState := f.clients[header.ClientID]
+	slog.Info("Cliente desconectado, borrando su estado", "client", header.ClientID, "tenia_estado", hadState)
+	delete(f.clients, header.ClientID)
+	f.closed.Add(header.ClientID)
 }
 
 func (f *AboveAverageFilter) client(clientID string) *clientState {

@@ -212,6 +212,13 @@ func (j *Join) apply(data []byte) (output, error) {
 			return output{eof: &header}, nil
 		}
 		return output{}, nil
+	case inner.OpClientDisconnect:
+		header, err := inner.DecodeClientDisconnect(data)
+		if err != nil {
+			return output{}, err
+		}
+		j.handleClientDisconnect(header)
+		return output{}, nil
 	default:
 		return output{}, inner.ErrUnexpectedOpcode
 	}
@@ -269,6 +276,16 @@ func (j *Join) handleEndOfRecords(header inner.Header, sender int) bool {
 	delete(j.clients, header.ClientID)
 	j.closed.Add(header.ClientID)
 	return true
+}
+
+func (j *Join) handleClientDisconnect(header inner.Header) {
+	if j.closed.Has(header.ClientID) {
+		return // el cliente ya cerro, disconnect repetido o tardio
+	}
+	_, hadState := j.clients[header.ClientID]
+	slog.Info("Cliente desconectado, borrando su estado", "client", header.ClientID, "tenia_estado", hadState)
+	delete(j.clients, header.ClientID)
+	j.closed.Add(header.ClientID)
 }
 
 func (j *Join) client(clientID string) *clientState {
