@@ -26,6 +26,7 @@ const (
 	OpAverage
 	OpQ5Result
 	OpQ2Result
+	OpClientDisconnect
 )
 
 var ErrUnexpectedOpcode = errors.New("inner: unexpected opcode")
@@ -110,4 +111,21 @@ func DecodeEndOfRecords(data []byte) (Header, int, error) {
 		return Header{}, 0, io.ErrShortBuffer
 	}
 	return h, int(sender), nil
+}
+
+func EncodeClientDisconnect(h Header) []byte {
+	return appendHeader(make([]byte, 0, headerSize(h)), OpClientDisconnect, h)
+}
+
+func DecodeClientDisconnect(data []byte) (Header, error) {
+	r := bytes.NewReader(data)
+
+	h, err := readHeader(r, OpClientDisconnect)
+	if err != nil {
+		return Header{}, err
+	}
+	if r.Len() != 0 {
+		return Header{}, io.ErrShortBuffer
+	}
+	return h, nil
 }
