@@ -11,7 +11,7 @@ import (
 )
 
 // TTL tiene que ser bastante mas largo que lo que puede tardar en llegar un repetido
-const TTL = 10 * time.Minute
+const TTL = 2 * time.Hour
 
 type Set struct {
 	closedAt map[string]time.Time
