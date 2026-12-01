@@ -159,6 +159,14 @@ func (f *Filter) callback(msg middleware.Message, ack func(), nack func()) {
 			return
 		}
 		err = f.handleEndOfRecords(header)
+	case inner.OpClientDisconnect:
+		header, decodeErr := inner.DecodeClientDisconnect(data)
+		if decodeErr != nil {
+			slog.Error("Decoding disconnect", "err", decodeErr)
+			nack()
+			return
+		}
+		err = f.handleClientDisconnect(header)
 	default:
 		slog.Error("Unexpected opcode", "op", op)
 		nack()
@@ -256,6 +264,19 @@ func (f *Filter) handleEndOfRecords(header inner.Header) error {
 
 	// manda EOF al stopWords (flujo q345)
 	return f.mom.Publish(f.outputStopwordsExchange, f.outputStopwordsKeys, middleware.Message{Body: string(eof)})
+}
+
+func (f *Filter) handleClientDisconnect(header inner.Header) error {
+	slog.Info("Reenviando disconnect", "client", header.ClientID, "filter", f.filterID)
+	disconnect := middleware.Message{Body: string(inner.EncodeClientDisconnect(header))}
+
+	// al image downloader (flujo q2)
+	if err := f.mom.Publish(f.outputIDownloaderExchange, f.outputIDownloaderKeys, disconnect); err != nil {
+		return err
+	}
+
+	// al stopWords (flujo q345)
+	return f.mom.Publish(f.outputStopwordsExchange, f.outputStopwordsKeys, disconnect)
 }
 
 func (f *Filter) send(gatewayID string, body []byte) error {
