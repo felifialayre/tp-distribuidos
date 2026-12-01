@@ -201,6 +201,12 @@ func (r *Reducer) apply(data []byte) ([]output, error) {
 			return nil, err
 		}
 		return r.handleEndOfRecords(header, sender), nil
+	case inner.OpClientDisconnect:
+		header, err := inner.DecodeClientDisconnect(data)
+		if err != nil {
+			return nil, err
+		}
+		return r.handleClientDisconnect(header), nil
 	default:
 		return nil, inner.ErrUnexpectedOpcode
 	}
@@ -259,6 +265,24 @@ func (r *Reducer) handleEndOfRecords(header inner.Header, sender int) []output {
 		outputs = append(outputs, output{key: key, body: inner.EncodeWordCounts(header, items, r.reducerID, 0)})
 	}
 	return append(outputs, output{key: key, body: inner.EncodeEndOfRecords(header, r.reducerID)})
+}
+
+func (r *Reducer) handleClientDisconnect(header inner.Header) []output {
+	if r.closed.Has(header.ClientID) {
+		return nil // el cliente ya cerro, disconnect repetido o tardio
+	}
+	state, hadState := r.clients[header.ClientID]
+	words := 0
+	if hadState {
+		words = len(state.counts)
+	}
+	slog.Info("Cliente desconectado, borrando su estado", "client", header.ClientID, "tenia_estado", hadState, "palabras", words)
+	delete(r.clients, header.ClientID)
+	r.closed.Add(header.ClientID)
+
+	// todos los conteos de un cliente van al mismo sorter, el disconnect tambien
+	key := []string{r.sorterKeys[crc32.ChecksumIEEE([]byte(header.ClientID))%uint32(len(r.sorterKeys))]}
+	return []output{{key: key, body: inner.EncodeClientDisconnect(header)}}
 }
 
 func (r *Reducer) client(clientID string) *clientState {

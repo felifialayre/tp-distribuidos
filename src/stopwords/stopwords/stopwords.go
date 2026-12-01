@@ -99,7 +99,7 @@ func NewStopwordsFilter(config Config) (*StopwordsFilter, error) {
 		processedAbstracts: make(map[string]*dedup.Set),
 		closed:             closed.New(),
 	}
-	// el unico estado son las barreras, en el wal solo hay EOFs: se aplican y la salida se tira, ya se publico
+	// el unico estado son las barreras, en el wal solo hay EOFs y disconnects: se aplican y la salida se tira, ya se publico
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
 		_, err := s.apply(data)
 		return err
@@ -216,15 +216,16 @@ func (s *StopwordsFilter) callback(msg middleware.Message, ack func(), nack func
 			return
 		}
 		s.handleAbstract(header, abstract)
-	case inner.OpEndOfRecords:
-		finished, err := s.apply(data)
+	case inner.OpEndOfRecords, inner.OpClientDisconnect:
+		// el apply dice si el cliente cerro con este mensaje, y el opcode que hay que reenviar
+		closedClient, err := s.apply(data)
 		if err != nil {
 			slog.Error("Handling message", "err", err)
 			nack()
 			return
 		}
-		if finished != nil {
-			if err := s.sendEndOfRecords(*finished); err != nil {
+		if closedClient != nil {
+			if err := s.forwardClosed(op, *closedClient); err != nil {
 				s.fail(err)
 				return
 			}
@@ -248,26 +249,69 @@ func (s *StopwordsFilter) fail(err error) {
 	_ = s.mom.StopConsuming()
 }
 
-// apply aplica un EOF a la barrera del cliente y devuelve su header si con este se completo, nunca manda:
-// lo usa tambien el Restore
+// apply aplica un mensaje de control al estado del cliente y devuelve su header si con este cerro,
+// nunca manda: lo usa tambien el Restore, que solo tiene los bytes del log y necesita el opcode para
+// saber que aplicar. Los abstracts no pasan por aca, no cambian el estado
 func (s *StopwordsFilter) apply(data []byte) (*inner.Header, error) {
-	header, sender, err := inner.DecodeEndOfRecords(data)
+	op, err := inner.ReadOpcode(data)
 	if err != nil {
 		return nil, err
 	}
+
+	switch op {
+	case inner.OpEndOfRecords:
+		header, sender, err := inner.DecodeEndOfRecords(data)
+		if err != nil {
+			return nil, err
+		}
+		if !s.handleEndOfRecords(header, sender) {
+			return nil, nil
+		}
+		return &header, nil
+	case inner.OpClientDisconnect:
+		header, err := inner.DecodeClientDisconnect(data)
+		if err != nil {
+			return nil, err
+		}
+		if !s.handleClientDisconnect(header) {
+			return nil, nil
+		}
+		return &header, nil
+	default:
+		return nil, inner.ErrUnexpectedOpcode
+	}
+}
+
+// handleEndOfRecords suma el EOF de un filter a la barrera del cliente y devuelve true si con este
+// se completo: ahi ya no llega nada mas de ese cliente (salvo repetidos), se borra su estado y queda la lapida
+func (s *StopwordsFilter) handleEndOfRecords(header inner.Header, sender int) bool {
 	if s.closed.Has(header.ClientID) {
-		return nil, nil // el cliente ya cerro, EOF repetido o tardio
+		return false // el cliente ya cerro, EOF repetido o tardio
 	}
 	filters := s.filterBarrier(header.ClientID)
 	filters.Add(sender)
 	if !filters.TryFinish() {
-		return nil, nil // faltan filters por terminar
+		return false // faltan filters por terminar
 	}
-	// ya no llega nada mas de este cliente (salvo repetidos): se borra su estado y queda la lapida
-	delete(s.filterBarriers, header.ClientID)
-	delete(s.processedAbstracts, header.ClientID)
-	s.closed.Add(header.ClientID)
-	return &header, nil
+	s.forget(header.ClientID)
+	return true
+}
+
+func (s *StopwordsFilter) handleClientDisconnect(header inner.Header) bool {
+	if s.closed.Has(header.ClientID) {
+		return false // el cliente ya cerro, disconnect repetido o tardio
+	}
+	_, hadState := s.filterBarriers[header.ClientID]
+	slog.Info("Cliente desconectado, borrando su estado", "client", header.ClientID, "tenia_estado", hadState)
+	s.forget(header.ClientID)
+	return true
+}
+
+// forget borra el estado del cliente y le deja la lapida
+func (s *StopwordsFilter) forget(clientID string) {
+	delete(s.filterBarriers, clientID)
+	delete(s.processedAbstracts, clientID)
+	s.closed.Add(clientID)
 }
 
 func (s *StopwordsFilter) handleAbstract(header inner.Header, abstract inner.Abstract) {
@@ -334,25 +378,32 @@ func (s *StopwordsFilter) publishLangWordGroups(routingKey string, groups []inne
 	return s.mom.Publish(s.outputJoinExchange, []string{routingKey}, middleware.Message{Body: string(body)})
 }
 
-// sendEndOfRecords manda el EOF de un cliente que se completo
-func (s *StopwordsFilter) sendEndOfRecords(header inner.Header) error {
-	slog.Info("End of abstracts", "client", header.ClientID)
+// forwardClosed reenvia hacia abajo el mensaje que cerro al cliente, el EOF o el disconnect segun
+// el opcode que llego
+func (s *StopwordsFilter) forwardClosed(op inner.Opcode, header inner.Header) error {
+	var body []byte
+	if op == inner.OpEndOfRecords {
+		slog.Info("End of abstracts", "client", header.ClientID)
+		body = inner.EncodeEndOfRecords(header, s.stopwordsID)
+	} else {
+		body = inner.EncodeClientDisconnect(header)
+	}
 
-	// lo que quedo en los batches tiene que llegar antes que el EOF
+	// lo que quedo en los batches tiene que llegar antes
 	// se vacian todos los buffers: salen tambien palabras de otros clientes, que solo llegan antes
 	if err := s.batches.Flush(); err != nil {
 		return err
 	}
 
 	// le aviso a todas las replicas del join, de los accumulators y de los above average filters
-	eof := middleware.Message{Body: string(inner.EncodeEndOfRecords(header, s.stopwordsID))}
-	if err := s.mom.Publish(s.outputJoinExchange, s.outputJoinKeys, eof); err != nil {
+	msg := middleware.Message{Body: string(body)}
+	if err := s.mom.Publish(s.outputJoinExchange, s.outputJoinKeys, msg); err != nil {
 		return err
 	}
-	if err := s.mom.Publish(s.outputAccumulatorExchange, s.outputAccumulatorKeys, eof); err != nil {
+	if err := s.mom.Publish(s.outputAccumulatorExchange, s.outputAccumulatorKeys, msg); err != nil {
 		return err
 	}
-	return s.mom.Publish(s.outputAboveAverageExchange, s.outputAboveAverageKeys, eof)
+	return s.mom.Publish(s.outputAboveAverageExchange, s.outputAboveAverageKeys, msg)
 }
 
 // abstractsProcessed devuelve los abstracts ya procesados del cliente, si no existe lo crea

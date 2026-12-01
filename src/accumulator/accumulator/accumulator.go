@@ -229,6 +229,12 @@ func (a *Accumulator) apply(data []byte) ([]output, error) {
 			return nil, err
 		}
 		return a.handleEndOfRecords(header, sender), nil
+	case inner.OpClientDisconnect:
+		header, err := inner.DecodeClientDisconnect(data)
+		if err != nil {
+			return nil, err
+		}
+		return a.handleClientDisconnect(header), nil
 	default:
 		return nil, inner.ErrUnexpectedOpcode
 	}
@@ -280,6 +286,29 @@ func (a *Accumulator) handleEndOfRecords(header inner.Header, sender int) []outp
 	key := a.joinAverageKeys[route(header.ClientID, len(a.joinAverageKeys))]
 	body := inner.EncodePartialAverage(header, state.partialAverage, a.accumulatorID)
 	return append(outputs, output{exchange: a.joinAverageExchange, keys: []string{key}, body: body})
+}
+
+func (a *Accumulator) handleClientDisconnect(header inner.Header) []output {
+	if a.closed.Has(header.ClientID) {
+		return nil // el cliente ya cerro, disconnect repetido o tardio
+	}
+	state, hadState := a.clients[header.ClientID]
+	words := 0
+	if hadState {
+		words = len(state.counts)
+	}
+	slog.Info("Cliente desconectado, borrando su estado", "client", header.ClientID, "tenia_estado", hadState, "palabras", words)
+	delete(a.clients, header.ClientID)
+	a.closed.Add(header.ClientID)
+
+	body := inner.EncodeClientDisconnect(header)
+	// a todos los reducers, que se reparten las palabras. al join average le llegan todos los
+	// parciales del cliente, asi que alcanza con el que le toca por su id
+	key := a.joinAverageKeys[route(header.ClientID, len(a.joinAverageKeys))]
+	return []output{
+		{exchange: a.outputExchange, keys: a.reducerKeys, body: body},
+		{exchange: a.joinAverageExchange, keys: []string{key}, body: body},
+	}
 }
 
 // la misma palabra de un cliente va siempre al mismo reducer, venga del accumulator que venga.
