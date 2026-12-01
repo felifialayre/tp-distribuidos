@@ -9,6 +9,7 @@ import (
 
 	"tp-distribuidos/common/barrier"
 	"tp-distribuidos/common/batch"
+	"tp-distribuidos/common/closed"
 	"tp-distribuidos/common/codec"
 	"tp-distribuidos/common/dedup"
 	"tp-distribuidos/common/middleware"
@@ -73,6 +74,7 @@ type StopwordsFilter struct {
 
 	filterBarriers     map[string]*barrier.Barrier
 	processedAbstracts map[string]*dedup.Set
+	closed             *closed.Set // clientes que ya mandaron su EOF: lo que llegue de ellos se descarta
 	wal                *persistence.WAL
 	err                error
 }
@@ -95,6 +97,7 @@ func NewStopwordsFilter(config Config) (*StopwordsFilter, error) {
 
 		filterBarriers:     make(map[string]*barrier.Barrier),
 		processedAbstracts: make(map[string]*dedup.Set),
+		closed:             closed.New(),
 	}
 	// el unico estado son las barreras, en el wal solo hay EOFs: se aplican y la salida se tira, ya se publico
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
@@ -252,21 +255,23 @@ func (s *StopwordsFilter) apply(data []byte) (*inner.Header, error) {
 	if err != nil {
 		return nil, err
 	}
-	filters := s.filterBarrier(header.ClientID)
-	if filters.Finished() {
+	if s.closed.Has(header.ClientID) {
 		return nil, nil // el cliente ya cerro, EOF repetido o tardio
 	}
+	filters := s.filterBarrier(header.ClientID)
 	filters.Add(sender)
 	if !filters.TryFinish() {
 		return nil, nil // faltan filters por terminar
 	}
-	// ya no llega nada mas de este cliente -> limpio
+	// ya no llega nada mas de este cliente (salvo repetidos): se borra su estado y queda la lapida
+	delete(s.filterBarriers, header.ClientID)
 	delete(s.processedAbstracts, header.ClientID)
+	s.closed.Add(header.ClientID)
 	return &header, nil
 }
 
 func (s *StopwordsFilter) handleAbstract(header inner.Header, abstract inner.Abstract) {
-	if s.filterBarrier(header.ClientID).Finished() {
+	if s.closed.Has(header.ClientID) {
 		slog.Warn("Descartado por cliente cerrado", "client", header.ClientID, "tipo", "abstract", "url", abstract.URL)
 		return // el cliente ya cerro, abstract repetido de un filter que se cayo y volvio
 	}
@@ -374,7 +379,7 @@ func route(hashKey string, keys []string) string {
 	return keys[crc32.ChecksumIEEE([]byte(hashKey))%uint32(len(keys))]
 }
 
-// encodeState escribe las barreras de todos los clientes para el snapshot del wal.
+// encodeState escribe las barreras de los clientes abiertos y los cerrados para el snapshot del wal.
 // processedAbstracts no va: los abstracts no se loggean, asi que tampoco se reconstruye en el restore
 func (s *StopwordsFilter) encodeState() []byte {
 	var w codec.Writer
@@ -383,6 +388,8 @@ func (s *StopwordsFilter) encodeState() []byte {
 		w.String(clientID)
 		filters.EncodeTo(&w)
 	}
+	s.closed.Prune()
+	s.closed.EncodeTo(&w)
 	return w.Bytes()
 }
 
@@ -394,9 +401,11 @@ func (s *StopwordsFilter) loadState(data []byte) error {
 		clientID := r.String()
 		filterBarriers[clientID] = barrier.Decode(r)
 	}
+	closedClients := closed.Decode(r)
 	if err := r.Err(); err != nil {
 		return err
 	}
 	s.filterBarriers = filterBarriers
+	s.closed = closedClients
 	return nil
 }
