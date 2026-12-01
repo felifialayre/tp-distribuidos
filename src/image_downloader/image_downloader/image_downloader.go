@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"tp-distribuidos/common/barrier"
+	"tp-distribuidos/common/closed"
 	"tp-distribuidos/common/codec"
 	"tp-distribuidos/common/dedup"
 	"tp-distribuidos/common/middleware"
@@ -91,6 +92,7 @@ type ImageDownloader struct {
 
 	mutex   sync.Mutex // protege clients, wal y err. el wal se escribe en el mismo orden en que cambia el estado
 	clients map[string]*clientState
+	closed  *closed.Set // clientes que ya mandaron su EndOfResults: lo que llegue de ellos se descarta
 	wal     *persistence.WAL
 	err     error
 }
@@ -116,6 +118,7 @@ func NewImageDownloader(config Config) (*ImageDownloader, error) {
 		outputGatewayExchange: config.OutputGatewayExchange,
 		jobs:                  make(chan job),
 		clients:               make(map[string]*clientState),
+		closed:                closed.New(),
 	}
 	// en el restore se aplica al estado y la salida se tira: ya se publico antes de loggear
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
@@ -230,9 +233,15 @@ func (downloader *ImageDownloader) callback(msg middleware.Message, ack func(), 
 // procesar el siguiente mensaje, asi un EOF que viene atras nunca se loggea sin ella
 func (downloader *ImageDownloader) onBiography(header inner.Header, biography inner.Biography, data []byte, ack func()) {
 	downloader.mutex.Lock()
+	if downloader.closed.Has(header.ClientID) {
+		downloader.mutex.Unlock()
+		slog.Warn("Descartado por cliente cerrado", "client", header.ClientID, "tipo", "biography", "seq", header.Seq, "url", biography.URL)
+		ack() // el cliente ya cerro, biografia repetida de un filter que se cayo y volvio
+		return
+	}
 	state := downloader.clientLocked(header)
 	st, isPending := state.pending[header.Seq] //devuelve el valor y si la clave existe (si no existe st es waiting por default)
-	if state.filters.Finished() || state.done.Seen(header.Seq) || st == downloading {
+	if state.done.Seen(header.Seq) || st == downloading {
 		downloader.mutex.Unlock()
 		slog.Warn("Descartada biografia repetida", "client", header.ClientID, "seq", header.Seq, "url", biography.URL)
 		ack() // ya se proceso o la tiene un worker: repetida de un filter que se cayo y volvio
@@ -318,12 +327,12 @@ func (downloader *ImageDownloader) onEndOfRecords(data []byte, ack func()) {
 // hasta el fsync asi el wal queda en el mismo orden en que cambio el estado
 func (downloader *ImageDownloader) handleLocked(kind byte, data []byte) error {
 	entry := append([]byte{kind}, data...)
-	closed, err := downloader.apply(entry)
+	finished, err := downloader.apply(entry)
 	if err != nil {
 		return err
 	}
-	if closed != nil {
-		if err := downloader.sendEndOfResults(*closed); err != nil {
+	if finished != nil {
+		if err := downloader.sendEndOfResults(*finished); err != nil {
 			return err
 		}
 	}
@@ -362,15 +371,18 @@ func (downloader *ImageDownloader) apply(entry []byte) (*inner.Header, error) {
 		state := downloader.clientLocked(header)
 		delete(state.pending, header.Seq)
 		state.done.Mark(header.Seq)
-		return tryClose(state), nil
+		return downloader.tryClose(state), nil
 	case entryEOF:
 		header, sender, err := inner.DecodeEndOfRecords(data)
 		if err != nil {
 			return nil, err
 		}
+		if downloader.closed.Has(header.ClientID) {
+			return nil, nil // el cliente ya cerro, EOF repetido o tardio
+		}
 		state := downloader.clientLocked(header)
 		state.filters.Add(sender)
-		return tryClose(state), nil
+		return downloader.tryClose(state), nil
 	default:
 		return nil, fmt.Errorf("unknown wal entry %d", kind)
 	}
@@ -378,10 +390,14 @@ func (downloader *ImageDownloader) apply(entry []byte) (*inner.Header, error) {
 
 // tryClose devuelve el header del cliente una sola vez: cuando llegaron todos los EOF Y no quedan
 // descargas. Se chequea al terminar una biografia y al llegar un EOF porque no sabemos cual pasa ultimo
-func tryClose(state *clientState) *inner.Header {
+func (downloader *ImageDownloader) tryClose(state *clientState) *inner.Header {
 	if len(state.pending) > 0 || !state.filters.TryFinish() {
 		return nil
 	}
+	// sin pendientes ningun worker tiene biografias de este cliente y no llega nada mas (salvo repetidos):
+	// se borra su estado y queda la lapida
+	delete(downloader.clients, state.header.ClientID)
+	downloader.closed.Add(state.header.ClientID)
 	header := state.header
 	return &header
 }
@@ -418,7 +434,7 @@ func (downloader *ImageDownloader) clientLocked(header inner.Header) *clientStat
 	return state
 }
 
-// encodeState escribe el estado de todos los clientes para el snapshot del wal. corre con el mutex
+// encodeState escribe el estado de los clientes abiertos y los cerrados para el snapshot del wal. corre con el mutex
 // tomado: el Sync que lo dispara se llama dentro de handleLocked. De pending van solo los seq,
 // si una la tenia un worker igual se vuelve a pedir: rabbit la reentrega porque no se ackeo
 func (downloader *ImageDownloader) encodeState() []byte {
@@ -436,6 +452,8 @@ func (downloader *ImageDownloader) encodeState() []byte {
 		state.done.EncodeTo(&w)
 		state.filters.EncodeTo(&w)
 	}
+	downloader.closed.Prune()
+	downloader.closed.EncodeTo(&w)
 	return w.Bytes()
 }
 
@@ -459,9 +477,11 @@ func (downloader *ImageDownloader) loadState(data []byte) error {
 		state.filters = barrier.Decode(r)
 		clients[clientID] = state
 	}
+	closedClients := closed.Decode(r)
 	if err := r.Err(); err != nil {
 		return err
 	}
 	downloader.clients = clients
+	downloader.closed = closedClients
 	return nil
 }
