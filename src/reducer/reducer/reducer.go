@@ -7,6 +7,7 @@ import (
 	"log/slog"
 
 	"tp-distribuidos/common/barrier"
+	"tp-distribuidos/common/closed"
 	"tp-distribuidos/common/codec"
 	"tp-distribuidos/common/dedup"
 	"tp-distribuidos/common/middleware"
@@ -48,6 +49,7 @@ type Reducer struct {
 	outputExchange    string
 	sorterKeys        []string
 	clients           map[string]*clientState
+	closed            *closed.Set // clientes que ya mandaron su top parcial: lo que llegue de ellos se descarta
 	wal               *persistence.WAL
 	err               error
 }
@@ -68,6 +70,7 @@ func NewReducer(config Config) (*Reducer, error) {
 		outputExchange:    config.OutputSorterExchange,
 		sorterKeys:        keys(config.SorterPrefix, config.SorterAmount),
 		clients:           make(map[string]*clientState),
+		closed:            closed.New(),
 	}
 	// en el restore se aplica al estado y la salida se tira: ya se publico antes de loggear
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
@@ -204,11 +207,11 @@ func (r *Reducer) apply(data []byte) ([]output, error) {
 }
 
 func (r *Reducer) handleWordCounts(header inner.Header, counts []inner.WordCount, sender, chunk int) {
-	state := r.client(header.ClientID)
-	if state.accumulators.Finished() {
+	if r.closed.Has(header.ClientID) {
 		slog.Warn("Descartado por cliente cerrado", "client", header.ClientID, "tipo", "wordCounts", "conteos", len(counts))
 		return // el cliente ya cerro, conteos repetidos de un accumulator que se cayo y volvio
 	}
+	state := r.client(header.ClientID)
 	processed := chunksProcessed(state, sender)
 	if processed.Seen(uint64(chunk)) {
 		slog.Info("Chunk duplicado descartado", "client", header.ClientID, "accumulator", sender, "chunk", chunk, "conteos", len(counts))
@@ -232,10 +235,10 @@ func chunksProcessed(state *clientState, sender int) *dedup.Set {
 
 // handleEndOfRecords devuelve el top parcial y el EOF para el sorter si con este EOF se completo el cliente
 func (r *Reducer) handleEndOfRecords(header inner.Header, sender int) []output {
-	state := r.client(header.ClientID)
-	if state.accumulators.Finished() {
+	if r.closed.Has(header.ClientID) {
 		return nil // el cliente ya cerro, EOF repetido o tardio
 	}
+	state := r.client(header.ClientID)
 	state.accumulators.Add(sender)
 	if !state.accumulators.TryFinish() {
 		return nil
@@ -246,8 +249,9 @@ func (r *Reducer) handleEndOfRecords(header inner.Header, sender int) []output {
 		top.Add(inner.WordCount{Word: word, Count: count})
 	}
 	slog.Info("Partial top ready", "client", header.ClientID, "words", len(state.counts))
-	state.counts = nil // ya no llega nada mas de este cliente
-	state.processed = nil
+	// ya no llega nada mas de este cliente (salvo repetidos): se borra su estado y queda la lapida
+	delete(r.clients, header.ClientID)
+	r.closed.Add(header.ClientID)
 
 	key := []string{r.sorterKeys[crc32.ChecksumIEEE([]byte(header.ClientID))%uint32(len(r.sorterKeys))]}
 	var outputs []output
@@ -266,32 +270,27 @@ func (r *Reducer) client(clientID string) *clientState {
 	return state
 }
 
-// encodeState escribe el estado de todos los clientes para el snapshot del wal. counts y processed
-// quedan en nil cuando el cliente cerro, por eso va un bool antes de cada uno
+// encodeState escribe el estado de los clientes abiertos y los cerrados para el snapshot del wal
 func (r *Reducer) encodeState() []byte {
 	var w codec.Writer
 	w.Uint32(uint32(len(r.clients)))
 	for clientID, state := range r.clients {
 		w.String(clientID)
 		state.accumulators.EncodeTo(&w)
-		w.Bool(state.counts != nil)
-		if state.counts != nil {
-			w.Uint32(uint32(len(state.counts)))
-			for word, count := range state.counts {
-				w.String(word)
-				w.Uint32(count)
-			}
+		w.Uint32(uint32(len(state.counts)))
+		for word, count := range state.counts {
+			w.String(word)
+			w.Uint32(count)
 		}
 		// un set de chunks por accumulator
-		w.Bool(state.processed != nil)
-		if state.processed != nil {
-			w.Uint32(uint32(len(state.processed)))
-			for sender, chunks := range state.processed {
-				w.Int(sender)
-				chunks.EncodeTo(&w)
-			}
+		w.Uint32(uint32(len(state.processed)))
+		for sender, chunks := range state.processed {
+			w.Int(sender)
+			chunks.EncodeTo(&w)
 		}
 	}
+	r.closed.Prune()
+	r.closed.EncodeTo(&w)
 	return w.Bytes()
 }
 
@@ -301,26 +300,22 @@ func (r *Reducer) loadState(data []byte) error {
 	clients := make(map[string]*clientState)
 	for range reader.Len() {
 		clientID := reader.String()
-		state := &clientState{accumulators: barrier.Decode(reader)}
-		if reader.Bool() {
-			state.counts = make(map[string]uint32)
-			for range reader.Len() {
-				word := reader.String()
-				state.counts[word] = reader.Uint32()
-			}
+		state := &clientState{accumulators: barrier.Decode(reader), counts: make(map[string]uint32), processed: make(map[int]*dedup.Set)}
+		for range reader.Len() {
+			word := reader.String()
+			state.counts[word] = reader.Uint32()
 		}
-		if reader.Bool() {
-			state.processed = make(map[int]*dedup.Set)
-			for range reader.Len() {
-				sender := reader.Int()
-				state.processed[sender] = dedup.Decode(reader)
-			}
+		for range reader.Len() {
+			sender := reader.Int()
+			state.processed[sender] = dedup.Decode(reader)
 		}
 		clients[clientID] = state
 	}
+	closedClients := closed.Decode(reader)
 	if err := reader.Err(); err != nil {
 		return err
 	}
 	r.clients = clients
+	r.closed = closedClients
 	return nil
 }

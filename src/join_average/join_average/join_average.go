@@ -7,6 +7,7 @@ import (
 	"math"
 
 	"tp-distribuidos/common/barrier"
+	"tp-distribuidos/common/closed"
 	"tp-distribuidos/common/codec"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/persistence"
@@ -47,6 +48,7 @@ type JoinAverage struct {
 	outputExchange    string
 	aboveAverageKeys  []string
 	clients           map[string]*clientState
+	closed            *closed.Set // clientes que ya mandaron su promedio: lo que llegue de ellos se descarta
 	wal               *persistence.WAL
 	err               error
 }
@@ -60,6 +62,7 @@ func NewJoinAverage(config Config) (*JoinAverage, error) {
 		outputExchange:    config.OutputAboveAverageExchange,
 		aboveAverageKeys:  keys(config.AboveAveragePrefix, config.AboveAverageAmount),
 		clients:           make(map[string]*clientState),
+		closed:            closed.New(),
 	}
 	// el estado se reconstruye antes de consumir: se reaplican los mensajes del wal sin publicar nada
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
@@ -188,6 +191,9 @@ func (j *JoinAverage) apply(data []byte) ([]byte, error) {
 
 // guarda el parcial de un accumulator; con los de todos devuelve el total para los above average filters
 func (j *JoinAverage) handlePartialAverage(header inner.Header, partial inner.PartialAverage, sender int) []byte {
+	if j.closed.Has(header.ClientID) {
+		return nil // el cliente ya cerro, parcial repetido o tardio
+	}
 	state, ok := j.clients[header.ClientID]
 	if !ok {
 		state = &clientState{
@@ -195,9 +201,6 @@ func (j *JoinAverage) handlePartialAverage(header inner.Header, partial inner.Pa
 			accumulators: barrier.New(j.accumulatorAmount),
 		}
 		j.clients[header.ClientID] = state
-	}
-	if state.accumulators.Finished() {
-		return nil // el cliente ya cerro, parcial repetido o tardio
 	}
 	if state.accumulators.Add(sender) {
 		state.partials[sender] = partial
@@ -211,7 +214,9 @@ func (j *JoinAverage) handlePartialAverage(header inner.Header, partial inner.Pa
 		words += p.Words
 		abstracts += p.Abstracts
 	}
-	state.partials = nil // ya no hace falta, queda solo la barrera
+	// ya no llega nada mas de este cliente (salvo repetidos): se borra su estado y queda la lapida
+	delete(j.clients, header.ClientID)
+	j.closed.Add(header.ClientID)
 
 	average := inner.Average{Value: math.Inf(1)} // sin abstracts anteriores a 2021 ningun articulo lo supera
 	if abstracts > 0 {
@@ -222,23 +227,21 @@ func (j *JoinAverage) handlePartialAverage(header inner.Header, partial inner.Pa
 	return inner.EncodeAverage(header, average)
 }
 
-// encodeState escribe el estado de todos los clientes para el snapshot del wal. partials queda en nil
-// cuando el cliente cerro, por eso va un bool antes
+// encodeState escribe el estado de los clientes abiertos y los cerrados para el snapshot del wal
 func (j *JoinAverage) encodeState() []byte {
 	var w codec.Writer
 	w.Uint32(uint32(len(j.clients)))
 	for clientID, state := range j.clients {
 		w.String(clientID)
 		state.accumulators.EncodeTo(&w)
-		w.Bool(state.partials != nil)
-		if state.partials != nil {
-			w.Uint32(uint32(len(state.partials)))
-			for _, partial := range state.partials {
-				w.Uint64(partial.Words)
-				w.Uint64(partial.Abstracts)
-			}
+		w.Uint32(uint32(len(state.partials)))
+		for _, partial := range state.partials {
+			w.Uint64(partial.Words)
+			w.Uint64(partial.Abstracts)
 		}
 	}
+	j.closed.Prune()
+	j.closed.EncodeTo(&w)
 	return w.Bytes()
 }
 
@@ -249,18 +252,18 @@ func (j *JoinAverage) loadState(data []byte) error {
 	for range r.Len() {
 		clientID := r.String()
 		state := &clientState{accumulators: barrier.Decode(r)}
-		if r.Bool() {
-			state.partials = make([]inner.PartialAverage, r.Len())
-			for i := range state.partials {
-				state.partials[i].Words = r.Uint64()
-				state.partials[i].Abstracts = r.Uint64()
-			}
+		state.partials = make([]inner.PartialAverage, r.Len())
+		for i := range state.partials {
+			state.partials[i].Words = r.Uint64()
+			state.partials[i].Abstracts = r.Uint64()
 		}
 		clients[clientID] = state
 	}
+	closedClients := closed.Decode(r)
 	if err := r.Err(); err != nil {
 		return err
 	}
 	j.clients = clients
+	j.closed = closedClients
 	return nil
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"tp-distribuidos/common/barrier"
+	"tp-distribuidos/common/closed"
 	"tp-distribuidos/common/codec"
 	"tp-distribuidos/common/dedup"
 	"tp-distribuidos/common/middleware"
@@ -64,6 +65,7 @@ type Accumulator struct {
 	joinAverageExchange string
 	joinAverageKeys     []string
 	clients             map[string]*clientState
+	closed              *closed.Set // clientes que ya mandaron sus conteos: lo que llegue de ellos se descarta
 	wal                 *persistence.WAL
 	err                 error
 }
@@ -87,6 +89,7 @@ func NewAccumulator(config Config) (*Accumulator, error) {
 		joinAverageExchange: config.OutputJoinAverageExchange,
 		joinAverageKeys:     keys(config.JoinAveragePrefix, config.JoinAverageAmount),
 		clients:             make(map[string]*clientState),
+		closed:              closed.New(),
 	}
 	// en el restore se aplica al estado y la salida se tira: ya se publico antes de loggear
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
@@ -233,11 +236,11 @@ func (a *Accumulator) apply(data []byte) ([]output, error) {
 
 // las palabras de un abstract ya vienen sin repetidos, asi que cada una suma un abstract
 func (a *Accumulator) handleWords(words inner.Words) {
-	state := a.client(words.Header.ClientID)
-	if state.stopwords.Finished() {
+	if a.closed.Has(words.Header.ClientID) {
 		slog.Warn("Descartado por cliente cerrado", "client", words.Header.ClientID, "tipo", "words", "palabras", len(words.Words))
 		return // el cliente ya cerro, palabras repetidas de un stopwords que se cayo y volvio
 	}
+	state := a.client(words.Header.ClientID)
 	if state.processed.Seen(words.Header.Seq) {
 		slog.Info("Palabras duplicadas descartadas", "client", words.Header.ClientID, "seq", words.Header.Seq, "palabras", len(words.Words))
 		return
@@ -257,21 +260,20 @@ func (a *Accumulator) handleWords(words inner.Words) {
 // handleEndOfRecords devuelve los conteos, el EOF para los reducers y el parcial para el join average
 // si con este EOF se completo el cliente
 func (a *Accumulator) handleEndOfRecords(header inner.Header, sender int) []output {
-	state := a.client(header.ClientID)
-	if state.stopwords.Finished() {
+	if a.closed.Has(header.ClientID) {
 		return nil // el cliente ya cerro, EOF repetido o tardio
 	}
+	state := a.client(header.ClientID)
 	state.stopwords.Add(sender)
 	if !state.stopwords.TryFinish() {
 		return nil
 	}
 	slog.Info("End of words", "client", header.ClientID, "words", len(state.counts))
 
-	counts := state.counts
-	state.counts = nil // ya no hace falta, queda solo la barrera
-	// ya no llega nada mas de este cliente: el guard de handleWords descarta lo tardio
-	state.processed = nil
-	outputs := a.countsOutputs(header, counts)
+	// ya no llega nada mas de este cliente (salvo repetidos): se borra su estado y queda la lapida
+	delete(a.clients, header.ClientID)
+	a.closed.Add(header.ClientID)
+	outputs := a.countsOutputs(header, state.counts)
 	outputs = append(outputs, output{exchange: a.outputExchange, keys: a.reducerKeys, body: inner.EncodeEndOfRecords(header, a.accumulatorID)})
 
 	// todos los parciales de un cliente van al mismo join average; el parcial hace de EOF
@@ -320,29 +322,24 @@ func route(hashKey string, amount int) int {
 	return int(crc32.ChecksumIEEE([]byte(hashKey)) % uint32(amount))
 }
 
-// encodeState escribe el estado de todos los clientes para el snapshot del wal. counts y processed
-// quedan en nil cuando el cliente cerro, por eso va un bool antes de cada uno
+// encodeState escribe el estado de los clientes abiertos y los cerrados para el snapshot del wal
 func (a *Accumulator) encodeState() []byte {
 	var w codec.Writer
 	w.Uint32(uint32(len(a.clients)))
 	for clientID, state := range a.clients {
 		w.String(clientID)
 		state.stopwords.EncodeTo(&w)
-		w.Bool(state.counts != nil)
-		if state.counts != nil {
-			w.Uint32(uint32(len(state.counts)))
-			for word, count := range state.counts {
-				w.String(word)
-				w.Uint32(count)
-			}
+		w.Uint32(uint32(len(state.counts)))
+		for word, count := range state.counts {
+			w.String(word)
+			w.Uint32(count)
 		}
 		w.Uint64(state.partialAverage.Words)
 		w.Uint64(state.partialAverage.Abstracts)
-		w.Bool(state.processed != nil)
-		if state.processed != nil {
-			state.processed.EncodeTo(&w)
-		}
+		state.processed.EncodeTo(&w)
 	}
+	a.closed.Prune()
+	a.closed.EncodeTo(&w)
 	return w.Bytes()
 }
 
@@ -352,24 +349,21 @@ func (a *Accumulator) loadState(data []byte) error {
 	clients := make(map[string]*clientState)
 	for range r.Len() {
 		clientID := r.String()
-		state := &clientState{stopwords: barrier.Decode(r)}
-		if r.Bool() {
-			state.counts = make(map[string]uint32)
-			for range r.Len() {
-				word := r.String()
-				state.counts[word] = r.Uint32()
-			}
+		state := &clientState{stopwords: barrier.Decode(r), counts: make(map[string]uint32)}
+		for range r.Len() {
+			word := r.String()
+			state.counts[word] = r.Uint32()
 		}
 		state.partialAverage.Words = r.Uint64()
 		state.partialAverage.Abstracts = r.Uint64()
-		if r.Bool() {
-			state.processed = dedup.Decode(r)
-		}
+		state.processed = dedup.Decode(r)
 		clients[clientID] = state
 	}
+	closedClients := closed.Decode(r)
 	if err := r.Err(); err != nil {
 		return err
 	}
 	a.clients = clients
+	a.closed = closedClients
 	return nil
 }
