@@ -143,7 +143,7 @@ func (h *clientHandler) handleEndOfRecords() error {
 func (h *clientHandler) sendQ1Result(seq uint64, url, dateModified string) error {
 	processed := h.processedResults[external.Q1]
 	if processed.Seen(seq) {
-		slog.Info("Resultado duplicado descartado", "client", h.clientID, "query", external.Q1, "seq", seq, "url", url)
+		slog.Info("Duplicate result discarded", "client", h.clientID, "query", external.Q1, "seq", seq, "url", url)
 		return nil
 	}
 	if err := h.addResult(external.Q1, external.Q1Row(url, dateModified)); err != nil {
@@ -156,7 +156,7 @@ func (h *clientHandler) sendQ1Result(seq uint64, url, dateModified string) error
 func (h *clientHandler) sendQ2Result(seq uint64, result inner.Q2Result) error {
 	processed := h.processedResults[external.Q2]
 	if processed.Seen(seq) {
-		slog.Info("Resultado duplicado descartado", "client", h.clientID, "query", external.Q2, "seq", seq, "url", result.URL)
+		slog.Info("Duplicate result discarded", "client", h.clientID, "query", external.Q2, "seq", seq, "url", result.URL)
 		return nil
 	}
 	if err := h.addResult(external.Q2, external.Q2Row(result.Name, result.URL, result.ImageBytes)); err != nil {
@@ -171,7 +171,7 @@ func (h *clientHandler) sendQ2Result(seq uint64, result inner.Q2Result) error {
 func (h *clientHandler) sendQ3Result(sender int, seq uint64, words []string) error {
 	processed := h.q3Processed(sender)
 	if processed.Seen(seq) {
-		slog.Info("Resultado duplicado descartado", "client", h.clientID, "query", external.Q3, "join", sender, "seq", seq, "palabras", len(words))
+		slog.Info("Duplicate result discarded", "client", h.clientID, "query", external.Q3, "join", sender, "seq", seq, "words", len(words))
 		return nil
 	}
 	for _, word := range words {
@@ -195,7 +195,7 @@ func (h *clientHandler) q3Processed(sender int) *dedup.Set {
 
 func (h *clientHandler) sendQ4Result(sender int, top []inner.WordCount) error {
 	if h.processedQ4.Seen(uint64(sender)) {
-		slog.Info("Resultado duplicado descartado", "client", h.clientID, "query", external.Q4, "sorter", sender, "palabras", len(top))
+		slog.Info("Duplicate result discarded", "client", h.clientID, "query", external.Q4, "sorter", sender, "words", len(top))
 		return nil
 	}
 	for _, wc := range top {
@@ -210,7 +210,7 @@ func (h *clientHandler) sendQ4Result(sender int, top []inner.WordCount) error {
 func (h *clientHandler) sendQ5Result(sender, chunk int, articles []inner.Q5Article) error {
 	processed := h.q5Processed(sender)
 	if processed.Seen(uint64(chunk)) {
-		slog.Info("Resultado duplicado descartado", "client", h.clientID, "query", external.Q5, "aboveAverage", sender, "chunk", chunk, "articulos", len(articles))
+		slog.Info("Duplicate result discarded", "client", h.clientID, "query", external.Q5, "aboveAverage", sender, "chunk", chunk, "articles", len(articles))
 		return nil
 	}
 	for _, article := range articles {
@@ -237,7 +237,7 @@ func (h *clientHandler) q5Processed(sender int) *dedup.Set {
 // asi un batch no pasa el tamano salvo que una sola fila ya lo pase.
 func (h *clientHandler) addResult(query external.Query, fields []string) error {
 	if replicas, ok := h.barriers[query]; ok && replicas.Finished() {
-		slog.Warn("Descartado por cliente cerrado", "client", h.clientID, "tipo", "resultado", "query", query)
+		slog.Warn("Discarded, client already closed", "client", h.clientID, "type", "result", "query", query)
 		return nil // la consulta ya cerro, resultado repetido o tardio
 	}
 

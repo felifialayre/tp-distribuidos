@@ -178,7 +178,7 @@ for s in $(docker compose config --services | grep -Ev '^(client_|rabbitmq$|gate
 	recovery=$(grep " levanto a $s (" "$LOG_DIR/chaos.log" 2>/dev/null | sed -E 's/.*\(([0-9.]+)s despues\)/\1/' |
 		awk '{sum += $1; n++} END {if (n) printf "%.1fs", sum / n; else print "-"}')
 	snapshots=$(grep -c 'Snapshot loaded' "$f")
-	duplicates=$(grep -ci 'duplicad\|repetida' "$f")
+	duplicates=$(grep -ci 'duplicate' "$f")
 	printf '%-20s %8s %10s %13s %10s %11s\n' "$s" "${kills:-0}" "$revived" "$recovery" "$snapshots" "$duplicates"
 done
 elections=$(cat "$LOG_DIR"/monitor_*.log | grep -c 'Leader down, starting election')

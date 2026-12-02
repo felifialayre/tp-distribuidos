@@ -210,7 +210,7 @@ func (downloader *ImageDownloader) callback(msg middleware.Message, ack func(), 
 	data := []byte(msg.Body)
 	op, err := inner.ReadOpcode(data)
 	if err != nil {
-		slog.Error("Leyendo opcode", "err", err)
+		slog.Error("Reading opcode", "err", err)
 		nack()
 		return
 	}
@@ -219,27 +219,27 @@ func (downloader *ImageDownloader) callback(msg middleware.Message, ack func(), 
 	case inner.OpBiography:
 		header, biography, err := inner.DecodeBiography(data)
 		if err != nil {
-			slog.Error("Decodificando biografia", "err", err)
+			slog.Error("Decoding biography", "err", err)
 			nack()
 			return
 		}
 		downloader.onBiography(header, biography, data, ack) // el ack lo hace el worker
 	case inner.OpEndOfRecords:
 		if _, _, err := inner.DecodeEndOfRecords(data); err != nil {
-			slog.Error("Decodificando EOF", "err", err)
+			slog.Error("Decoding EOF", "err", err)
 			nack()
 			return
 		}
 		downloader.onEndOfRecords(data, ack)
 	case inner.OpClientDisconnect:
 		if _, err := inner.DecodeClientDisconnect(data); err != nil {
-			slog.Error("Decodificando disconnect", "err", err)
+			slog.Error("Decoding disconnect", "err", err)
 			nack()
 			return
 		}
 		downloader.onClientDisconnect(data, ack)
 	default:
-		slog.Error("Opcode inesperado", "op", op)
+		slog.Error("Unexpected opcode", "op", op)
 		nack()
 	}
 }
@@ -250,7 +250,7 @@ func (downloader *ImageDownloader) onBiography(header inner.Header, biography in
 	downloader.mutex.Lock()
 	if downloader.closed.Has(header.ClientID) {
 		downloader.mutex.Unlock()
-		slog.Warn("Descartado por cliente cerrado", "client", header.ClientID, "tipo", "biography", "seq", header.Seq, "url", biography.URL)
+		slog.Warn("Discarded, client already closed", "client", header.ClientID, "type", "biography", "seq", header.Seq, "url", biography.URL)
 		ack() // el cliente ya cerro, biografia repetida de un filter que se cayo y volvio
 		return
 	}
@@ -258,7 +258,7 @@ func (downloader *ImageDownloader) onBiography(header inner.Header, biography in
 	st, isPending := state.pending[header.Seq] //devuelve el valor y si la clave existe (si no existe st es waiting por default)
 	if state.done.Seen(header.Seq) || st == downloading {
 		downloader.mutex.Unlock()
-		slog.Warn("Descartada biografia repetida", "client", header.ClientID, "seq", header.Seq, "url", biography.URL)
+		slog.Warn("Duplicate biography discarded", "client", header.ClientID, "seq", header.Seq, "url", biography.URL)
 		ack() // ya se proceso o la tiene un worker: repetida de un filter que se cayo y volvio
 		return
 	}
@@ -279,7 +279,7 @@ func (downloader *ImageDownloader) onBiography(header inner.Header, biography in
 // Si el cliente se desconecto mientras la biografia esperaba en la cola de los workers no se baja
 func (downloader *ImageDownloader) process(j job) {
 	if downloader.clientClosed(j.header.ClientID) {
-		slog.Warn("Descartada biografia por cliente cerrado", "client", j.header.ClientID, "seq", j.header.Seq, "url", j.biography.URL)
+		slog.Warn("Biography discarded, client already closed", "client", j.header.ClientID, "seq", j.header.Seq, "url", j.biography.URL)
 		j.ack()
 		return
 	}
@@ -294,15 +294,15 @@ func (downloader *ImageDownloader) process(j job) {
 // no tiene imagen, o si la descarga falla, se publica igual con bytes vacios.
 func (downloader *ImageDownloader) publishBiography(header inner.Header, biography inner.Biography) error {
 	if biography.ImageURL == "" {
-		slog.Info("Biografia sin imágen", "client", header.ClientID, "name", biography.Name)
+		slog.Info("Biography without image", "client", header.ClientID, "name", biography.Name)
 		return downloader.publishResult(header, biography, nil)
 	}
 	imgBytes, err := downloader.fetcher.FetchImage(biography.ImageURL)
 	if err != nil {
-		slog.Warn("No se pudo bajar la imagen, publico sin imagen", "client", header.ClientID, "url", biography.ImageURL, "err", err)
+		slog.Warn("Could not download image, publishing without it", "client", header.ClientID, "url", biography.ImageURL, "err", err)
 		return downloader.publishResult(header, biography, nil)
 	}
-	slog.Info("Imagen descargada", "client", header.ClientID, "name", biography.Name, "bytes", len(imgBytes))
+	slog.Info("Image downloaded", "client", header.ClientID, "name", biography.Name, "bytes", len(imgBytes))
 	return downloader.publishResult(header, biography, imgBytes)
 }
 
@@ -322,7 +322,7 @@ func (downloader *ImageDownloader) onBiographyDone(j job) {
 	}
 	if downloader.closed.Has(j.header.ClientID) {
 		downloader.mutex.Unlock()
-		slog.Warn("Descartada biografia por cliente cerrado", "client", j.header.ClientID, "seq", j.header.Seq, "url", j.biography.URL)
+		slog.Warn("Biography discarded, client already closed", "client", j.header.ClientID, "seq", j.header.Seq, "url", j.biography.URL)
 		j.ack() // se desconecto mientras se bajaba la imagen -> no se loggea, su estado ya no existe
 		return
 	}
@@ -381,7 +381,7 @@ func (downloader *ImageDownloader) handleLocked(kind byte, data []byte) error {
 }
 
 func (downloader *ImageDownloader) sendEndOfResults(header inner.Header) error {
-	slog.Info("Q2 terminado", "client", header.ClientID)
+	slog.Info("Q2 finished", "client", header.ClientID)
 	body := inner.EncodeEndOfResults(header, inner.Q2, downloader.idownloaderID)
 	return downloader.mom.Publish(downloader.outputGatewayExchange, []string{header.GatewayID}, middleware.Message{Body: string(body)})
 }
@@ -463,7 +463,7 @@ func (downloader *ImageDownloader) handleDisconnectLocked(header inner.Header) {
 	if hadState {
 		pending = len(state.pending)
 	}
-	slog.Info("Cliente desconectado, borrando su estado", "client", header.ClientID, "tenia_estado", hadState, "pendientes", pending)
+	slog.Info("Client disconnected, deleting its state", "client", header.ClientID, "had_state", hadState, "pending", pending)
 	downloader.forgetLocked(header.ClientID)
 }
 

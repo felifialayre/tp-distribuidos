@@ -305,7 +305,7 @@ func (s *StopwordsFilter) handleClientDisconnect(header inner.Header) bool {
 		return false // el cliente ya cerro, disconnect repetido o tardio
 	}
 	_, hadState := s.filterBarriers[header.ClientID]
-	slog.Info("Cliente desconectado, borrando su estado", "client", header.ClientID, "tenia_estado", hadState)
+	slog.Info("Client disconnected, deleting its state", "client", header.ClientID, "had_state", hadState)
 	s.forget(header.ClientID)
 	return true
 }
@@ -319,12 +319,12 @@ func (s *StopwordsFilter) forget(clientID string) {
 
 func (s *StopwordsFilter) handleAbstract(header inner.Header, abstract inner.Abstract) {
 	if s.closed.Has(header.ClientID) {
-		slog.Warn("Descartado por cliente cerrado", "client", header.ClientID, "tipo", "abstract", "url", abstract.URL)
+		slog.Warn("Discarded, client already closed", "client", header.ClientID, "type", "abstract", "url", abstract.URL)
 		return // el cliente ya cerro, abstract repetido de un filter que se cayo y volvio
 	}
 	processed := s.abstractsProcessed(header.ClientID)
 	if processed.Seen(header.Seq) {
-		slog.Info("Abstract duplicado descartado", "client", header.ClientID, "seq", header.Seq, "url", abstract.URL)
+		slog.Info("Duplicate abstract discarded", "client", header.ClientID, "seq", header.Seq, "url", abstract.URL)
 		return
 	}
 	result := words(abstract.Text)

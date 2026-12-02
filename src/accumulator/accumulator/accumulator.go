@@ -243,12 +243,12 @@ func (a *Accumulator) apply(data []byte) ([]output, error) {
 // las palabras de un abstract ya vienen sin repetidos, asi que cada una suma un abstract
 func (a *Accumulator) handleWords(words inner.Words) {
 	if a.closed.Has(words.Header.ClientID) {
-		slog.Warn("Descartado por cliente cerrado", "client", words.Header.ClientID, "tipo", "words", "palabras", len(words.Words))
+		slog.Warn("Discarded, client already closed", "client", words.Header.ClientID, "type", "words", "words", len(words.Words))
 		return // el cliente ya cerro, palabras repetidas de un stopwords que se cayo y volvio
 	}
 	state := a.client(words.Header.ClientID)
 	if state.processed.Seen(words.Header.Seq) {
-		slog.Info("Palabras duplicadas descartadas", "client", words.Header.ClientID, "seq", words.Header.Seq, "palabras", len(words.Words))
+		slog.Info("Duplicate words discarded", "client", words.Header.ClientID, "seq", words.Header.Seq, "words", len(words.Words))
 		return
 	}
 	for _, word := range words.Words {
@@ -297,7 +297,7 @@ func (a *Accumulator) handleClientDisconnect(header inner.Header) []output {
 	if hadState {
 		words = len(state.counts)
 	}
-	slog.Info("Cliente desconectado, borrando su estado", "client", header.ClientID, "tenia_estado", hadState, "palabras", words)
+	slog.Info("Client disconnected, deleting its state", "client", header.ClientID, "had_state", hadState, "words", words)
 	delete(a.clients, header.ClientID)
 	a.closed.Add(header.ClientID)
 

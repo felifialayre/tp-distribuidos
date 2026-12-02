@@ -202,13 +202,13 @@ func (s *Sorter) apply(data []byte) ([]output, error) {
 
 func (s *Sorter) handleWordCounts(header inner.Header, counts []inner.WordCount, sender int) {
 	if s.closed.Has(header.ClientID) {
-		slog.Warn("Descartado por cliente cerrado", "client", header.ClientID, "tipo", "wordCounts", "conteos", len(counts))
+		slog.Warn("Discarded, client already closed", "client", header.ClientID, "type", "wordCounts", "counts", len(counts))
 		return // el cliente ya cerro, top repetido de un reducer que se cayo y volvio
 	}
 	state := s.client(header.ClientID)
 	// cada reducer manda un solo top parcial por cliente, asi que el emisor nombra al mensaje
 	if state.processed.Seen(uint64(sender)) {
-		slog.Info("Top parcial duplicado descartado", "client", header.ClientID, "reducer", sender, "conteos", len(counts))
+		slog.Info("Duplicate partial top discarded", "client", header.ClientID, "reducer", sender, "counts", len(counts))
 		return
 	}
 	for _, wc := range counts {
@@ -246,7 +246,7 @@ func (s *Sorter) handleClientDisconnect(header inner.Header) {
 		return // el cliente ya cerro, disconnect repetido o tardio
 	}
 	_, hadState := s.clients[header.ClientID]
-	slog.Info("Cliente desconectado, borrando su estado", "client", header.ClientID, "tenia_estado", hadState)
+	slog.Info("Client disconnected, deleting its state", "client", header.ClientID, "had_state", hadState)
 	delete(s.clients, header.ClientID)
 	s.closed.Add(header.ClientID)
 }

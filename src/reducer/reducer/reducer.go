@@ -214,13 +214,13 @@ func (r *Reducer) apply(data []byte) ([]output, error) {
 
 func (r *Reducer) handleWordCounts(header inner.Header, counts []inner.WordCount, sender, chunk int) {
 	if r.closed.Has(header.ClientID) {
-		slog.Warn("Descartado por cliente cerrado", "client", header.ClientID, "tipo", "wordCounts", "conteos", len(counts))
+		slog.Warn("Discarded, client already closed", "client", header.ClientID, "type", "wordCounts", "counts", len(counts))
 		return // el cliente ya cerro, conteos repetidos de un accumulator que se cayo y volvio
 	}
 	state := r.client(header.ClientID)
 	processed := chunksProcessed(state, sender)
 	if processed.Seen(uint64(chunk)) {
-		slog.Info("Chunk duplicado descartado", "client", header.ClientID, "accumulator", sender, "chunk", chunk, "conteos", len(counts))
+		slog.Info("Duplicate chunk discarded", "client", header.ClientID, "accumulator", sender, "chunk", chunk, "counts", len(counts))
 		return
 	}
 	for _, wc := range counts {
@@ -276,7 +276,7 @@ func (r *Reducer) handleClientDisconnect(header inner.Header) []output {
 	if hadState {
 		words = len(state.counts)
 	}
-	slog.Info("Cliente desconectado, borrando su estado", "client", header.ClientID, "tenia_estado", hadState, "palabras", words)
+	slog.Info("Client disconnected, deleting its state", "client", header.ClientID, "had_state", hadState, "words", words)
 	delete(r.clients, header.ClientID)
 	r.closed.Add(header.ClientID)
 

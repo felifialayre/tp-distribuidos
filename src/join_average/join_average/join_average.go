@@ -241,7 +241,7 @@ func (j *JoinAverage) handleClientDisconnect(header inner.Header) {
 		return // el cliente ya cerro, disconnect repetido o tardio
 	}
 	_, hadState := j.clients[header.ClientID]
-	slog.Info("Cliente desconectado, borrando su estado", "client", header.ClientID, "tenia_estado", hadState)
+	slog.Info("Client disconnected, deleting its state", "client", header.ClientID, "had_state", hadState)
 	delete(j.clients, header.ClientID)
 	j.closed.Add(header.ClientID)
 }

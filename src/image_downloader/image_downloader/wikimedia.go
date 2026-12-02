@@ -51,7 +51,7 @@ func (fetcher *Fetcher) FetchImage(imageURL string) ([]byte, error) {
 			if retryAfter > 0 {
 				wait = retryAfter
 			}
-			slog.Warn("Reintentando descarga", "url", imageURL, "intento", attempt, "espera", wait, "err", lastErr)
+			slog.Warn("Retrying download", "url", imageURL, "attempt", attempt, "wait", wait, "err", lastErr)
 			time.Sleep(wait)
 		}
 		body, retryable, after, err := fetcher.fetchOnce(imageURL)

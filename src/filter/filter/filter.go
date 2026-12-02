@@ -282,7 +282,7 @@ func (f *Filter) publishQ1Results(gatewayID string, results []inner.ClientQ1Resu
 }
 
 func (f *Filter) handleEndOfRecords(header inner.Header) error {
-	slog.Info("Reenviando EOF", "client", header.ClientID, "filter", f.filterID)
+	slog.Info("Forwarding EOF", "client", header.ClientID, "filter", f.filterID)
 	// lo que quedo en los batches tiene que llegar antes que el EOF (salen tambien cosas de otros
 	// clientes, que solo llegan antes)
 	if err := f.batches.Flush(); err != nil {
@@ -305,7 +305,7 @@ func (f *Filter) handleEndOfRecords(header inner.Header) error {
 }
 
 func (f *Filter) handleClientDisconnect(header inner.Header) error {
-	slog.Info("Reenviando disconnect", "client", header.ClientID, "filter", f.filterID)
+	slog.Info("Forwarding disconnect", "client", header.ClientID, "filter", f.filterID)
 	// no hace falta flushear antes: si algo del cliente llega despues del disconnect, abajo lo descarta la lapida
 	disconnect := middleware.Message{Body: string(inner.EncodeClientDisconnect(header))}
 

@@ -233,12 +233,12 @@ func (j *Join) handleLangWords(group inner.LangWordGroup) []string {
 		return nil
 	}
 	if j.closed.Has(header.ClientID) {
-		slog.Warn("Descartado por cliente cerrado", "client", group.Header.ClientID, "tipo", "langWords", "lang", group.Lang, "palabras", len(group.Words))
+		slog.Warn("Discarded, client already closed", "client", group.Header.ClientID, "type", "langWords", "lang", group.Lang, "words", len(group.Words))
 		return nil // el cliente ya cerro, palabras repetidas de un stopwords que se cayo y volvio
 	}
 	state := j.client(header.ClientID)
 	if state.processed.Seen(header.Seq) {
-		slog.Info("Grupo de palabras duplicado descartado", "client", header.ClientID, "seq", header.Seq, "lang", group.Lang, "palabras", len(group.Words))
+		slog.Info("Duplicate word group discarded", "client", header.ClientID, "seq", header.Seq, "lang", group.Lang, "words", len(group.Words))
 		return nil
 	}
 
@@ -285,7 +285,7 @@ func (j *Join) handleClientDisconnect(header inner.Header) {
 		return // el cliente ya cerro, disconnect repetido o tardio
 	}
 	_, hadState := j.clients[header.ClientID]
-	slog.Info("Cliente desconectado, borrando su estado", "client", header.ClientID, "tenia_estado", hadState)
+	slog.Info("Client disconnected, deleting its state", "client", header.ClientID, "had_state", hadState)
 	delete(j.clients, header.ClientID)
 	j.closed.Add(header.ClientID)
 }

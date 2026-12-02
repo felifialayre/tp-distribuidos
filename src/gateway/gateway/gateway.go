@@ -191,7 +191,7 @@ func enableKeepAlive(conn net.Conn) {
 		Count:    keepAliveCount,
 	}
 	if err := tcpConn.SetKeepAliveConfig(config); err != nil {
-		slog.Warn("No se pudo configurar el keep alive del cliente", "err", err)
+		slog.Warn("Could not set client keep alive", "err", err)
 	}
 }
 
@@ -221,7 +221,7 @@ func (g *Gateway) notifyDisconnect(client *clientHandler) {
 		return
 	}
 	if err := client.publishClientDisconnect(); err != nil && !g.isClosing() {
-		slog.Error("Avisando que el cliente se desconecto", "client", client.clientID, "err", err)
+		slog.Error("Notifying client disconnect", "client", client.clientID, "err", err)
 	}
 }
 

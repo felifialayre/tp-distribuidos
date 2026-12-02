@@ -192,12 +192,12 @@ func (f *AboveAverageFilter) apply(data []byte) ([]output, error) {
 		// viene un batch de articulos, pueden ser de distintos clientes
 		for _, a := range batch {
 			if f.closed.Has(a.Header.ClientID) {
-				slog.Warn("Descartado por cliente cerrado", "client", a.Header.ClientID, "tipo", "q5Article", "url", a.Article.URL)
+				slog.Warn("Discarded, client already closed", "client", a.Header.ClientID, "type", "q5Article", "url", a.Article.URL)
 				continue // el cliente ya cerro, mensaje repetido/diferido
 			}
 			state := f.client(a.Header.ClientID)
 			if state.processed.Seen(a.Header.Seq) {
-				slog.Info("Articulo duplicado descartado", "client", a.Header.ClientID, "seq", a.Header.Seq, "url", a.Article.URL)
+				slog.Info("Duplicate article discarded", "client", a.Header.ClientID, "seq", a.Header.Seq, "url", a.Article.URL)
 				continue
 			}
 			state.articles = append(state.articles, a.Article)
@@ -275,7 +275,7 @@ func (f *AboveAverageFilter) handleClientDisconnect(header inner.Header) {
 		return // el cliente ya cerro, disconnect repetido o tardio
 	}
 	_, hadState := f.clients[header.ClientID]
-	slog.Info("Cliente desconectado, borrando su estado", "client", header.ClientID, "tenia_estado", hadState)
+	slog.Info("Client disconnected, deleting its state", "client", header.ClientID, "had_state", hadState)
 	delete(f.clients, header.ClientID)
 	f.closed.Add(header.ClientID)
 }

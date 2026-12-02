@@ -54,7 +54,7 @@ func run() int {
 	signal.Notify(sigterm, syscall.SIGTERM)
 	go func() {
 		<-sigterm
-		slog.Info("SIGTERM recibido, cerrando")
+		slog.Info("SIGTERM received, shutting down")
 		server.Shutdown()
 	}()
 
