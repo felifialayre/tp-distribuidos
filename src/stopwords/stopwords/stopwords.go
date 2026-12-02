@@ -13,7 +13,7 @@ import (
 	"tp-distribuidos/common/codec"
 	"tp-distribuidos/common/dedup"
 	"tp-distribuidos/common/middleware"
-	"tp-distribuidos/common/parquet_row"
+	"tp-distribuidos/common/parquetrow"
 	"tp-distribuidos/common/persistence"
 	"tp-distribuidos/common/protocol/inner"
 )
@@ -337,7 +337,7 @@ func (s *StopwordsFilter) handleAbstract(header inner.Header, abstract inner.Abs
 // los articulos de 2021 en adelante van al above average filter, elegido por url;
 // los anteriores los suma el accumulator para el promedio
 func (s *StopwordsFilter) sendQ5(header inner.Header, abstract inner.Abstract, count int) {
-	modified, err := parquet_row.ParseDate(abstract.DateModified)
+	modified, err := parquetrow.ParseDate(abstract.DateModified)
 	if err != nil || modified.Before(cutoff) {
 		return // la fecha invalida ya la avisa q1
 	}

@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 
-	"tp-distribuidos/common/parquet_row"
+	"tp-distribuidos/common/parquetrow"
 )
 
 // records: client -> gateway
@@ -19,9 +19,9 @@ func (p *ExternalProtocol) WriteEndOfRecords() error {
 //	uint32  size del resto de mensaje
 //	contenido:
 //		uint32  cant filas/rows
-//		por cada row (parquet_row.Encode)
+//		por cada row (parquetrow.Encode)
 
-func (p *ExternalProtocol) WriteBatch(rows []*parquet_row.ParquetRow) error {
+func (p *ExternalProtocol) WriteBatch(rows []*parquetrow.ParquetRow) error {
 	if len(rows) > MaxBatchRows {
 		return ErrBatchTooLarge
 	}
@@ -45,7 +45,7 @@ func (p *ExternalProtocol) WriteBatch(rows []*parquet_row.ParquetRow) error {
 }
 
 // lee todo el batch del socket de una vez y despues arma las filas desde memoria
-func (p *ExternalProtocol) ReadBatch() ([]*parquet_row.ParquetRow, error) {
+func (p *ExternalProtocol) ReadBatch() ([]*parquetrow.ParquetRow, error) {
 	size, err := p.readUint32()
 	if err != nil {
 		return nil, err
@@ -68,9 +68,9 @@ func (p *ExternalProtocol) ReadBatch() ([]*parquet_row.ParquetRow, error) {
 	}
 
 	reader := bytes.NewReader(buf[uint32Size:])
-	rows := make([]*parquet_row.ParquetRow, 0, count)
+	rows := make([]*parquetrow.ParquetRow, 0, count)
 	for range count {
-		row, err := parquet_row.Decode(reader)
+		row, err := parquetrow.Decode(reader)
 		if err != nil {
 			return nil, err
 		}

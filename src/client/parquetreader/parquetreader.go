@@ -8,7 +8,7 @@ import (
 
 	"github.com/parquet-go/parquet-go"
 
-	"tp-distribuidos/common/parquet_row"
+	"tp-distribuidos/common/parquetrow"
 )
 
 type Reader struct {
@@ -45,7 +45,7 @@ func Open(path string) (*Reader, error) {
 		have[field.Name()] = true
 	}
 
-	for _, name := range parquet_row.ParquetColumns {
+	for _, name := range parquetrow.ParquetColumns {
 		if !have[name] {
 			file.Close()
 			return nil, fmt.Errorf("parquetreader: %s: missing column %q", path, name)
@@ -67,7 +67,7 @@ func (r *Reader) NumRows() int64 {
 	return r.reader.NumRows()
 }
 
-func (r *Reader) Next() (*parquet_row.ParquetRow, error) {
+func (r *Reader) Next() (*parquetrow.ParquetRow, error) {
 	record := make(map[string]any, len(r.columns))
 	if err := r.reader.Read(&record); err != nil {
 		return nil, err
@@ -114,13 +114,13 @@ func (r *Reader) Next() (*parquet_row.ParquetRow, error) {
 		}
 	}
 
-	// date convierte un TIMESTAMP en milisegundos al formato de parquet_row
+	// date convierte un TIMESTAMP en milisegundos al formato de parquetrow
 	date := func(name string) string {
 		switch v := record[name].(type) {
 		case nil:
 			return ""
 		case int64:
-			return time.UnixMilli(v).UTC().Format(parquet_row.DateLayout)
+			return time.UnixMilli(v).UTC().Format(parquetrow.DateLayout)
 		default:
 			if firstErr == nil {
 				firstErr = fmt.Errorf("parquetreader: column %q: unexpected type %T", name, v)
@@ -140,7 +140,7 @@ func (r *Reader) Next() (*parquet_row.ParquetRow, error) {
 		return nil, fmt.Errorf("parquetreader: column \"identifier\": unexpected type %T", record["identifier"])
 	}
 
-	row := &parquet_row.ParquetRow{
+	row := &parquetrow.ParquetRow{
 		Abstract:           text("abstract"),
 		AdditionalEntities: text("additional_entities"),
 		DateCreated:        date("date_created"),
@@ -148,12 +148,12 @@ func (r *Reader) Next() (*parquet_row.ParquetRow, error) {
 		Description:        text("description"),
 		Event:              text("event"),
 		Identifier:         identifier,
-		Image: parquet_row.Image{
+		Image: parquetrow.Image{
 			ContentURL: groupText("image", "content_url"),
 			Height:     groupInt("image", "height"),
 			Width:      groupInt("image", "width"),
 		},
-		InLanguage: parquet_row.Language{Identifier: groupText("in_language", "identifier")},
+		InLanguage: parquetrow.Language{Identifier: groupText("in_language", "identifier")},
 		Infoboxes:  text("infoboxes"),
 		IsPartOf:   text("is_part_of"),
 		License:    text("license"),
@@ -196,7 +196,7 @@ func toString(value any) (string, error) {
 }
 
 // parseSections separa las secciones de primer nivel, lo anidado (has_parts) queda en JSON
-func parseSections(text string) ([]parquet_row.Section, error) {
+func parseSections(text string) ([]parquetrow.Section, error) {
 	if text == "" {
 		return nil, nil
 	}
@@ -208,9 +208,9 @@ func parseSections(text string) ([]parquet_row.Section, error) {
 	if err := json.Unmarshal([]byte(text), &parsed); err != nil {
 		return nil, err
 	}
-	sections := make([]parquet_row.Section, 0, len(parsed))
+	sections := make([]parquetrow.Section, 0, len(parsed))
 	for _, section := range parsed {
-		sections = append(sections, parquet_row.Section{
+		sections = append(sections, parquetrow.Section{
 			Type:     section.Type,
 			Name:     section.Name,
 			HasParts: string(section.HasParts),

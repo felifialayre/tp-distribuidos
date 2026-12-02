@@ -13,7 +13,7 @@ import (
 	"tp-distribuidos/common/codec"
 	"tp-distribuidos/common/dedup"
 	"tp-distribuidos/common/middleware"
-	"tp-distribuidos/common/parquet_row"
+	"tp-distribuidos/common/parquetrow"
 	"tp-distribuidos/common/persistence"
 	"tp-distribuidos/common/protocol/inner"
 )
@@ -255,7 +255,7 @@ func (a *Accumulator) handleWords(words inner.Words) {
 		state.counts[word]++
 	}
 
-	modified, err := parquet_row.ParseDate(words.DateModified)
+	modified, err := parquetrow.ParseDate(words.DateModified)
 	if err == nil && modified.Before(cutoff) { // la fecha invalida ya la avisa q1
 		state.partialAverage.Words += uint64(len(words.Words))
 		state.partialAverage.Abstracts++

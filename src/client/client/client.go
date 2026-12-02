@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"tp-distribuidos/client/parquetreader"
-	"tp-distribuidos/common/parquet_row"
+	"tp-distribuidos/common/parquetrow"
 	"tp-distribuidos/common/protocol/external"
 	"tp-distribuidos/common/socket"
 )
@@ -235,7 +235,7 @@ func (client *Client) sendParquet() error {
 		return err
 	}
 
-	batch := make([]*parquet_row.ParquetRow, 0, client.config.BatchSize)
+	batch := make([]*parquetrow.ParquetRow, 0, client.config.BatchSize)
 	sent := 0
 	for _, file := range files {
 		if !client.running.Load() {

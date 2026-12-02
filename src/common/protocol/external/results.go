@@ -6,7 +6,7 @@ import (
 	"io"
 	"strconv"
 
-	"tp-distribuidos/common/parquet_row"
+	"tp-distribuidos/common/parquetrow"
 )
 
 // results: gateway -> cliente
@@ -81,7 +81,7 @@ func (b *ResultBuffer) Add(fields []string) error {
 		return ErrResultTooLarge
 	}
 	for _, field := range fields {
-		if len(field) > parquet_row.MaxFieldSize {
+		if len(field) > parquetrow.MaxFieldSize {
 			return ErrFieldTooLarge
 		}
 	}
@@ -183,7 +183,7 @@ func readRow(reader *bytes.Reader) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if size > parquet_row.MaxFieldSize {
+		if size > parquetrow.MaxFieldSize {
 			return nil, ErrFieldTooLarge
 		}
 		if int64(size) > int64(reader.Len()) {

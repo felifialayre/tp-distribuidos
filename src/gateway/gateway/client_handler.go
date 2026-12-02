@@ -11,7 +11,7 @@ import (
 	"tp-distribuidos/common/batch"
 	"tp-distribuidos/common/dedup"
 	"tp-distribuidos/common/middleware"
-	"tp-distribuidos/common/parquet_row"
+	"tp-distribuidos/common/parquetrow"
 	"tp-distribuidos/common/protocol/external"
 	"tp-distribuidos/common/protocol/inner"
 	"tp-distribuidos/common/socket"
@@ -304,7 +304,7 @@ func (h *clientHandler) complete() bool {
 }
 
 // addRecord agrega la fila al batch de su filter, si algun batch se lleno manda todos
-func (h *clientHandler) addRecord(row *parquet_row.ParquetRow) error {
+func (h *clientHandler) addRecord(row *parquetrow.ParquetRow) error {
 	record := inner.Record{
 		Name:         row.Name,
 		URL:          row.URL,

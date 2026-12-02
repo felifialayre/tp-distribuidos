@@ -1,4 +1,4 @@
-package parquet_row
+package parquetrow
 
 import (
 	"encoding/binary"
@@ -15,8 +15,8 @@ const (
 )
 
 var (
-	ErrFieldTooLarge = errors.New("parquet_row: field too large")
-	ErrRowTooLarge   = errors.New("parquet_row: row too large")
+	ErrFieldTooLarge = errors.New("parquetrow: field too large")
+	ErrRowTooLarge   = errors.New("parquetrow: row too large")
 )
 
 // DateLayout es el formato de DateCreated y DateModified. En el parquet son

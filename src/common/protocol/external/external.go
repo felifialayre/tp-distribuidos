@@ -3,7 +3,7 @@ package external
 import (
 	"encoding/binary"
 	"errors"
-	"tp-distribuidos/common/parquet_row"
+	"tp-distribuidos/common/parquetrow"
 	"tp-distribuidos/common/socket"
 )
 
@@ -38,7 +38,7 @@ const (
 )
 
 var (
-	ErrFieldTooLarge  = parquet_row.ErrFieldTooLarge
+	ErrFieldTooLarge  = parquetrow.ErrFieldTooLarge
 	ErrBatchTooLarge  = errors.New("external: batch too large")
 	ErrBadBatch       = errors.New("external: batch size does not match its rows")
 	ErrResultTooLarge = errors.New("external: too many result fields")
