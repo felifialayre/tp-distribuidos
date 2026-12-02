@@ -15,7 +15,7 @@ import (
 	"tp-distribuidos/common/protocol/inner"
 )
 
-type Config struct {
+type JoinConfig struct {
 	// palabras que llegan de stopwords; su key es JoinPrefix + JoinID
 	InputStopwordsExchange string
 	JoinPrefix             string
@@ -67,7 +67,7 @@ type Join struct {
 	err            error // si fallo un publish o el wal el nodo tiene que morir sin ackear nada mas
 }
 
-func NewJoin(config Config) (*Join, error) {
+func NewJoin(config JoinConfig) (*Join, error) {
 	if err := validateConfig(config); err != nil {
 		return nil, err
 	}
@@ -98,7 +98,7 @@ func NewJoin(config Config) (*Join, error) {
 	return j, nil
 }
 
-func validateConfig(config Config) error {
+func validateConfig(config JoinConfig) error {
 	if config.StopwordsAmount < 1 {
 		return errors.New("join needs STOPWORDS_AMOUNT")
 	}
@@ -114,7 +114,7 @@ func validateConfig(config Config) error {
 	return nil
 }
 
-func (j *Join) setUpRabbitCommunication(config Config) (middleware.MultiRabbitMiddleware, error) {
+func (j *Join) setUpRabbitCommunication(config JoinConfig) (middleware.MultiRabbitMiddleware, error) {
 	mom, err := middleware.CreateMultiRabbitMiddleware(middleware.ConnSettings{
 		Hostname: config.MomHost,
 		Port:     config.MomPort,

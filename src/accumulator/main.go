@@ -11,9 +11,9 @@ import (
 	"tp-distribuidos/common/healthcheck"
 )
 
-func loadConfig() (accumulator.Config, error) {
+func loadConfig() (accumulator.AccumulatorConfig, error) {
 	var env envconfig.Reader
-	config := accumulator.Config{
+	config := accumulator.AccumulatorConfig{
 		InputStopwordsExchange:    env.String("INPUT_STOPWORDS_EXCHANGE"),
 		AccumulatorPrefix:         env.String("ACCUMULATOR_PREFIX"),
 		AccumulatorID:             env.Int("ACCUMULATOR_ID"),

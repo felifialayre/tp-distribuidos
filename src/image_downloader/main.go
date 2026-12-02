@@ -11,9 +11,9 @@ import (
 	"tp-distribuidos/image_downloader/image_downloader"
 )
 
-func loadConfig() (image_downloader.Config, error) {
+func loadConfig() (image_downloader.ImageDownloaderConfig, error) {
 	var env envconfig.Reader
-	config := image_downloader.Config{
+	config := image_downloader.ImageDownloaderConfig{
 		InputFilterExchange:   env.String("INPUT_FILTER_EXCHANGE"),
 		IDownloaderPrefix:     env.String("IDOWNLOADER_PREFIX"),
 		IDownloaderID:         env.Int("IDOWNLOADER_ID"),

@@ -11,9 +11,9 @@ import (
 	"tp-distribuidos/reducer/reducer"
 )
 
-func loadConfig() (reducer.Config, error) {
+func loadConfig() (reducer.ReducerConfig, error) {
 	var env envconfig.Reader
-	config := reducer.Config{
+	config := reducer.ReducerConfig{
 		InputAccumulatorExchange: env.String("INPUT_ACCUMULATOR_EXCHANGE"),
 		ReducerPrefix:            env.String("REDUCER_PREFIX"),
 		ReducerID:                env.Int("REDUCER_ID"),

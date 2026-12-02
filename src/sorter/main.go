@@ -11,9 +11,9 @@ import (
 	"tp-distribuidos/sorter/sorter"
 )
 
-func loadConfig() (sorter.Config, error) {
+func loadConfig() (sorter.SorterConfig, error) {
 	var env envconfig.Reader
-	config := sorter.Config{
+	config := sorter.SorterConfig{
 		InputReducerExchange:  env.String("INPUT_REDUCER_EXCHANGE"),
 		SorterPrefix:          env.String("SORTER_PREFIX"),
 		SorterID:              env.Int("SORTER_ID"),

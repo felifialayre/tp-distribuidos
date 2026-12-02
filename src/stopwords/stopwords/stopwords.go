@@ -21,7 +21,7 @@ import (
 // Q5: los abstracts desde esta fecha se comparan contra el promedio de los anteriores
 var cutoff = time.Date(2021, time.January, 1, 0, 0, 0, 0, time.UTC)
 
-type Config struct {
+type StopwordsConfig struct {
 	// abstracts que llegan de los filters; su key es StopwordsPrefix + StopwordsID
 	InputFilterExchange string
 	StopwordsPrefix     string
@@ -79,7 +79,7 @@ type StopwordsFilter struct {
 	err                error
 }
 
-func NewStopwordsFilter(config Config) (*StopwordsFilter, error) {
+func NewStopwordsFilter(config StopwordsConfig) (*StopwordsFilter, error) {
 	if err := validateConfig(config); err != nil {
 		return nil, err
 	}
@@ -121,7 +121,7 @@ func NewStopwordsFilter(config Config) (*StopwordsFilter, error) {
 	return s, nil
 }
 
-func validateConfig(config Config) error {
+func validateConfig(config StopwordsConfig) error {
 	if config.FilterAmount < 1 {
 		return errors.New("stopwords needs FILTER_AMOUNT")
 	}
@@ -143,7 +143,7 @@ func validateConfig(config Config) error {
 	return nil
 }
 
-func (s *StopwordsFilter) setUpRabbitCommunication(config Config) (middleware.MultiRabbitMiddleware, error) {
+func (s *StopwordsFilter) setUpRabbitCommunication(config StopwordsConfig) (middleware.MultiRabbitMiddleware, error) {
 	mom, err := middleware.CreateMultiRabbitMiddleware(middleware.ConnSettings{
 		Hostname: config.MomHost,
 		Port:     config.MomPort,

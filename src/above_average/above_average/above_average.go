@@ -17,7 +17,7 @@ import (
 // cuantos articulos van como maximo en un mensaje de resultado hacia el gateway
 const maxArticlesPerMessage = 1000
 
-type Config struct {
+type AboveAverageConfig struct {
 	// articulos de 2021 en adelante que llegan de stopwords y promedio que llega del join average,
 	// en los dos su key es AboveAveragePrefix + AboveAverageID
 	InputStopwordsExchange string
@@ -61,7 +61,7 @@ type output struct {
 	body      []byte
 }
 
-func NewAboveAverageFilter(config Config) (*AboveAverageFilter, error) {
+func NewAboveAverageFilter(config AboveAverageConfig) (*AboveAverageFilter, error) {
 	if err := validateConfig(config); err != nil {
 		return nil, err
 	}
@@ -90,7 +90,7 @@ func NewAboveAverageFilter(config Config) (*AboveAverageFilter, error) {
 	return f, nil
 }
 
-func validateConfig(config Config) error {
+func validateConfig(config AboveAverageConfig) error {
 	if config.StopwordsAmount < 1 {
 		return errors.New("above average filter needs STOPWORDS_AMOUNT")
 	}
@@ -103,7 +103,7 @@ func validateConfig(config Config) error {
 	return nil
 }
 
-func (f *AboveAverageFilter) setUpRabbitCommunication(config Config) (middleware.MultiRabbitMiddleware, error) {
+func (f *AboveAverageFilter) setUpRabbitCommunication(config AboveAverageConfig) (middleware.MultiRabbitMiddleware, error) {
 	mom, err := middleware.CreateMultiRabbitMiddleware(middleware.ConnSettings{
 		Hostname: config.MomHost,
 		Port:     config.MomPort,

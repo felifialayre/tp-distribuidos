@@ -27,7 +27,7 @@ type Peer struct {
 // La config de bully tiene, su ID, los otros monitores, puerto de la eleccion, variables para vigilar
 // el estado del lider, tiempo de espera de ANSWER dsps de ELECTION y tiempo de espera de COORDINATOR
 // dsps de recibir un ANSWER
-type Config struct {
+type BullyConfig struct {
 	ID    int
 	Peers []Peer
 	Port  int
@@ -41,7 +41,7 @@ type Config struct {
 }
 
 type Bully struct {
-	config   Config
+	config   BullyConfig
 	conn     net.PacketConn
 	onLead   func()
 	onFollow func()
@@ -56,7 +56,7 @@ type Bully struct {
 	coordinators chan struct{}
 }
 
-func New(config Config, onLead, onFollow func()) (*Bully, error) {
+func New(config BullyConfig, onLead, onFollow func()) (*Bully, error) {
 	conn, err := net.ListenPacket("udp", fmt.Sprintf(":%d", config.Port))
 	if err != nil {
 		return nil, err

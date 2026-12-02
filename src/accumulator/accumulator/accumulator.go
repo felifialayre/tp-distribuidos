@@ -24,7 +24,7 @@ const maxCountsPerMessage = 50000
 // Q5: el promedio se calcula con los abstracts anteriores a esta fecha
 var cutoff = time.Date(2021, time.January, 1, 0, 0, 0, 0, time.UTC)
 
-type Config struct {
+type AccumulatorConfig struct {
 	// palabras que llegan de stopwords, su key es AccumulatorPrefix + AccumulatorID
 	InputStopwordsExchange string
 	AccumulatorPrefix      string
@@ -77,7 +77,7 @@ type output struct {
 	body     []byte
 }
 
-func NewAccumulator(config Config) (*Accumulator, error) {
+func NewAccumulator(config AccumulatorConfig) (*Accumulator, error) {
 	if err := validateConfig(config); err != nil {
 		return nil, err
 	}
@@ -109,7 +109,7 @@ func NewAccumulator(config Config) (*Accumulator, error) {
 	return a, nil
 }
 
-func validateConfig(config Config) error {
+func validateConfig(config AccumulatorConfig) error {
 	if config.StopwordsAmount < 1 {
 		return errors.New("accumulator needs STOPWORDS_AMOUNT")
 	}
@@ -125,7 +125,7 @@ func validateConfig(config Config) error {
 	return nil
 }
 
-func (a *Accumulator) setUpRabbitCommunication(config Config) (middleware.MultiRabbitMiddleware, error) {
+func (a *Accumulator) setUpRabbitCommunication(config AccumulatorConfig) (middleware.MultiRabbitMiddleware, error) {
 	mom, err := middleware.CreateMultiRabbitMiddleware(middleware.ConnSettings{
 		Hostname: config.MomHost,
 		Port:     config.MomPort,

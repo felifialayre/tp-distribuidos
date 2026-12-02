@@ -11,9 +11,9 @@ import (
 	"tp-distribuidos/stopwords/stopwords"
 )
 
-func loadConfig() (stopwords.Config, error) {
+func loadConfig() (stopwords.StopwordsConfig, error) {
 	var env envconfig.Reader
-	config := stopwords.Config{
+	config := stopwords.StopwordsConfig{
 		InputFilterExchange: env.String("INPUT_FILTER_EXCHANGE"),
 		StopwordsPrefix:     env.String("STOPWORDS_PREFIX"),
 		StopwordsID:         env.Int("STOPWORDS_ID"),

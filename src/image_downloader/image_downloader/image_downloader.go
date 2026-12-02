@@ -16,7 +16,7 @@ import (
 	"tp-distribuidos/common/protocol/inner"
 )
 
-type Config struct {
+type ImageDownloaderConfig struct {
 	// info del nodo + input
 	InputFilterExchange string
 	IDownloaderPrefix   string
@@ -98,7 +98,7 @@ type ImageDownloader struct {
 	err     error
 }
 
-func NewImageDownloader(config Config) (*ImageDownloader, error) {
+func NewImageDownloader(config ImageDownloaderConfig) (*ImageDownloader, error) {
 	if err := validateConfig(config); err != nil {
 		return nil, err
 	}
@@ -130,7 +130,7 @@ func NewImageDownloader(config Config) (*ImageDownloader, error) {
 	return downloader, nil
 }
 
-func validateConfig(config Config) error {
+func validateConfig(config ImageDownloaderConfig) error {
 	if config.FilterAmount < 1 {
 		return errors.New("image downloader needs FILTER_AMOUNT")
 	}
@@ -146,7 +146,7 @@ func validateConfig(config Config) error {
 	return nil
 }
 
-func (downloader *ImageDownloader) setUpRabbitCommunication(config Config) (middleware.MultiRabbitMiddleware, error) {
+func (downloader *ImageDownloader) setUpRabbitCommunication(config ImageDownloaderConfig) (middleware.MultiRabbitMiddleware, error) {
 	mom, err := middleware.CreateMultiRabbitMiddleware(middleware.ConnSettings{
 		Hostname: config.MomHost,
 		Port:     config.MomPort,

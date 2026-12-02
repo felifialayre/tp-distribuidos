@@ -11,9 +11,9 @@ import (
 	"tp-distribuidos/common/healthcheck"
 )
 
-func loadConfig() (above_average.Config, error) {
+func loadConfig() (above_average.AboveAverageConfig, error) {
 	var env envconfig.Reader
-	config := above_average.Config{
+	config := above_average.AboveAverageConfig{
 		InputStopwordsExchange: env.String("INPUT_STOPWORDS_EXCHANGE"),
 		InputAverageExchange:   env.String("INPUT_AVERAGE_EXCHANGE"),
 		AboveAveragePrefix:     env.String("ABOVE_AVERAGE_PREFIX"),

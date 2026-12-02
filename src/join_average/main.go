@@ -11,9 +11,9 @@ import (
 	"tp-distribuidos/join_average/join_average"
 )
 
-func loadConfig() (join_average.Config, error) {
+func loadConfig() (join_average.JoinAverageConfig, error) {
 	var env envconfig.Reader
-	config := join_average.Config{
+	config := join_average.JoinAverageConfig{
 		InputAccumulatorExchange:   env.String("INPUT_ACCUMULATOR_EXCHANGE"),
 		JoinAveragePrefix:          env.String("JOIN_AVERAGE_PREFIX"),
 		JoinAverageID:              env.Int("JOIN_AVERAGE_ID"),

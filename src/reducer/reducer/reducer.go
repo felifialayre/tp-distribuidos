@@ -16,7 +16,7 @@ import (
 	"tp-distribuidos/common/ranking"
 )
 
-type Config struct {
+type ReducerConfig struct {
 	// conteos que llegan de los accumulators, su key es ReducerPrefix + ReducerID
 	InputAccumulatorExchange string
 	ReducerPrefix            string
@@ -60,7 +60,7 @@ type output struct {
 	body []byte
 }
 
-func NewReducer(config Config) (*Reducer, error) {
+func NewReducer(config ReducerConfig) (*Reducer, error) {
 	if err := validateConfig(config); err != nil {
 		return nil, err
 	}
@@ -90,7 +90,7 @@ func NewReducer(config Config) (*Reducer, error) {
 	return r, nil
 }
 
-func validateConfig(config Config) error {
+func validateConfig(config ReducerConfig) error {
 	if config.AccumulatorAmount < 1 {
 		return errors.New("reducer needs ACCUMULATOR_AMOUNT")
 	}
@@ -103,7 +103,7 @@ func validateConfig(config Config) error {
 	return nil
 }
 
-func (r *Reducer) setUpRabbitCommunication(config Config) (middleware.MultiRabbitMiddleware, error) {
+func (r *Reducer) setUpRabbitCommunication(config ReducerConfig) (middleware.MultiRabbitMiddleware, error) {
 	mom, err := middleware.CreateMultiRabbitMiddleware(middleware.ConnSettings{
 		Hostname: config.MomHost,
 		Port:     config.MomPort,

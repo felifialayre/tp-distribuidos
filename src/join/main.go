@@ -11,9 +11,9 @@ import (
 	"tp-distribuidos/join/join"
 )
 
-func loadConfig() (join.Config, error) {
+func loadConfig() (join.JoinConfig, error) {
 	var env envconfig.Reader
-	config := join.Config{
+	config := join.JoinConfig{
 		InputStopwordsExchange: env.String("INPUT_STOPWORDS_EXCHANGE"),
 		JoinPrefix:             env.String("JOIN_PREFIX"),
 		JoinID:                 env.Int("JOIN_ID"),

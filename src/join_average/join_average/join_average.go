@@ -14,7 +14,7 @@ import (
 	"tp-distribuidos/common/protocol/inner"
 )
 
-type Config struct {
+type JoinAverageConfig struct {
 	// sumas parciales que llegan de los accumulators, su key es JoinAveragePrefix + JoinAverageID
 	InputAccumulatorExchange string
 	JoinAveragePrefix        string
@@ -53,7 +53,7 @@ type JoinAverage struct {
 	err               error
 }
 
-func NewJoinAverage(config Config) (*JoinAverage, error) {
+func NewJoinAverage(config JoinAverageConfig) (*JoinAverage, error) {
 	if err := validateConfig(config); err != nil {
 		return nil, err
 	}
@@ -82,7 +82,7 @@ func NewJoinAverage(config Config) (*JoinAverage, error) {
 	return j, nil
 }
 
-func validateConfig(config Config) error {
+func validateConfig(config JoinAverageConfig) error {
 	if config.AccumulatorAmount < 1 {
 		return errors.New("join average needs ACCUMULATOR_AMOUNT")
 	}
@@ -95,7 +95,7 @@ func validateConfig(config Config) error {
 	return nil
 }
 
-func (j *JoinAverage) setUpRabbitCommunication(config Config) (middleware.MultiRabbitMiddleware, error) {
+func (j *JoinAverage) setUpRabbitCommunication(config JoinAverageConfig) (middleware.MultiRabbitMiddleware, error) {
 	mom, err := middleware.CreateMultiRabbitMiddleware(middleware.ConnSettings{
 		Hostname: config.MomHost,
 		Port:     config.MomPort,

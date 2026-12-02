@@ -15,7 +15,7 @@ import (
 	"tp-distribuidos/common/ranking"
 )
 
-type Config struct {
+type SorterConfig struct {
 	// tops parciales que llegan de los reducers, su key es SorterPrefix + SorterID
 	InputReducerExchange string
 	SorterPrefix         string
@@ -56,7 +56,7 @@ type output struct {
 	body      []byte
 }
 
-func NewSorter(config Config) (*Sorter, error) {
+func NewSorter(config SorterConfig) (*Sorter, error) {
 	if err := validateConfig(config); err != nil {
 		return nil, err
 	}
@@ -85,7 +85,7 @@ func NewSorter(config Config) (*Sorter, error) {
 	return s, nil
 }
 
-func validateConfig(config Config) error {
+func validateConfig(config SorterConfig) error {
 	if config.ReducerAmount < 1 {
 		return errors.New("sorter needs REDUCER_AMOUNT")
 	}
@@ -98,7 +98,7 @@ func validateConfig(config Config) error {
 	return nil
 }
 
-func (s *Sorter) setUpRabbitCommunication(config Config) (middleware.MultiRabbitMiddleware, error) {
+func (s *Sorter) setUpRabbitCommunication(config SorterConfig) (middleware.MultiRabbitMiddleware, error) {
 	mom, err := middleware.CreateMultiRabbitMiddleware(middleware.ConnSettings{
 		Hostname: config.MomHost,
 		Port:     config.MomPort,

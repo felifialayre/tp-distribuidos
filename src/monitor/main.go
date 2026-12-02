@@ -32,7 +32,7 @@ func parsePeers(raw string) ([]bully.Peer, error) {
 	return peers, nil
 }
 
-func loadConfig() (monitor.MonitorConfig, bully.Config, error) {
+func loadConfig() (monitor.MonitorConfig, bully.BullyConfig, error) {
 	var env envconfig.Reader
 	interval := time.Duration(env.Int("HEALTHCHECK_INTERVAL_MS")) * time.Millisecond
 	timeout := time.Duration(env.Int("HEALTHCHECK_TIMEOUT_MS")) * time.Millisecond
@@ -46,7 +46,7 @@ func loadConfig() (monitor.MonitorConfig, bully.Config, error) {
 		RestartGrace: time.Duration(env.Int("RESTART_GRACE_MS")) * time.Millisecond,
 		ProjectDir:   env.String("HOST_PROJECT_DIR"),
 	}
-	bullyConfig := bully.Config{
+	bullyConfig := bully.BullyConfig{
 		ID:                 env.Int("MONITOR_ID"),
 		Port:               env.Int("ELECTION_PORT"),
 		Interval:           interval,
