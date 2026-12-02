@@ -1,7 +1,9 @@
 # Compara el output de los clientes (output/<cliente>/qN.csv) contra los
 # resultados esperados (expected/<cliente>/qN.csv, ver scripts/expected.py).
-# Uso: python3 scripts/compare.py  (sale con 1 si alguna query no coincide)
+# Uso: python3 scripts/compare.py [--ignore nombre_del_cliente]
+# (sale con 1 si alguna query de un cliente que no se ignora no coincide)
 
+import argparse
 import csv
 import itertools
 import os
@@ -97,6 +99,10 @@ COMPARATORS = {
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--ignore', default='', help='clientes que no se comparan, separados por coma')
+    ignored = {name for name in parser.parse_args().ignore.split(',') if name}
+
     if not os.path.isdir(EXPECTED_DIR):
         print(f'no existe {EXPECTED_DIR}/, corre primero: make expected')
         sys.exit(1)
@@ -104,6 +110,9 @@ def main():
     for client in sorted(os.listdir(EXPECTED_DIR)):
         if not os.path.isdir(os.path.join(EXPECTED_DIR, client)):
             continue  # ej. el .DS_Store que crea el finder
+        if client in ignored:
+            print(f'{client}: ignorado, la corrida lo mato a proposito')
+            continue
         for query, compare in COMPARATORS.items():
             got_path = os.path.join(OUTPUT_DIR, client, f'{query}.csv')
             expected = read_csv(os.path.join(EXPECTED_DIR, client, f'{query}.csv'))

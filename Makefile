@@ -37,7 +37,9 @@ DELAY ?= 10      # segundos que espera antes del primer ataque, para que todo ar
 ONLY ?=          # solo mata servicios que empiecen con esto (ej. stopwords). Vacio: todos
 EXCLUDE ?=       # no mata los que empiecen con esto, separados por coma (ej. monitor,join_)
 TIMEOUT ?= 7200  # segundos maximos esperando a los clientes: si se pasa los corta y la comparacion falla
-TEST_ENV = PYTHON=$(PYTHON) INTERVAL=$(INTERVAL) COUNT=$(COUNT) COOLDOWN=$(COOLDOWN) DELAY=$(DELAY) ONLY=$(ONLY) EXCLUDE=$(EXCLUDE) TIMEOUT=$(TIMEOUT)
+KILL_CLIENT ?=   # cliente a matar a mitad de la corrida para probar el ClientDisconnect (ej. client_0). Vacio: ninguno
+KILL_AFTER ?= 30 # segundos antes de matarlo
+TEST_ENV = PYTHON=$(PYTHON) INTERVAL=$(INTERVAL) COUNT=$(COUNT) COOLDOWN=$(COOLDOWN) DELAY=$(DELAY) ONLY=$(ONLY) EXCLUDE=$(EXCLUDE) TIMEOUT=$(TIMEOUT) KILL_CLIENT=$(KILL_CLIENT) KILL_AFTER=$(KILL_AFTER)
 
 # corre todo de cero, espera a los clientes, muestra un resumen por nodo y compara output/ contra expected/.
 # Regenera el compose y expected/ solo si hace falta. Los logs quedan en logs/<fecha-hora>/ (ver scripts/run_test.sh)

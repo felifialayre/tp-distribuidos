@@ -11,6 +11,10 @@
 #   ONLY=          solo mata servicios que empiecen con esto (ej. stopwords)
 #   EXCLUDE=       no mata los que empiecen con esto (lista separada por comas)
 #   TIMEOUT=7200   segundos maximos esperando a los clientes: si se pasa los corta y la comparacion falla
+#   KILL_CLIENT=   nombre de un cliente a matar a mitad de la corrida, para probar el ClientDisconnect.
+#                  No se compara su output (esta incompleto a proposito): lo que se prueba es que los
+#                  demas terminen bien igual y que los nodos borren el estado del muerto
+#   KILL_AFTER=30  segundos antes de matarlo, contados desde que levanto todo
 #   PYTHON=python3
 #
 # Sale con el codigo de compare.py: 0 si todos los resultados coinciden.
@@ -26,12 +30,15 @@ DELAY=${DELAY:-10}
 ONLY=${ONLY:-}
 EXCLUDE=${EXCLUDE:-}
 TIMEOUT=${TIMEOUT:-7200}
+KILL_CLIENT=${KILL_CLIENT:-}
+KILL_AFTER=${KILL_AFTER:-30}
 PYTHON=${PYTHON:-python3}
 
 LOG_DIR="logs/$(date +%Y-%m-%d_%H-%M-%S)"
 mkdir -p "$LOG_DIR"
 chaos_pid=""
 watchdog_pid=""
+killer_pid=""
 
 step() { printf '\n==> %s\n' "$*"; }
 
@@ -42,7 +49,7 @@ stop_chaos() {
 		chaos_pid=""
 	fi
 }
-trap 'stop_chaos; [ -n "$watchdog_pid" ] && kill "$watchdog_pid" 2>/dev/null; exit 130' INT TERM
+trap 'stop_chaos; [ -n "$watchdog_pid" ] && kill "$watchdog_pid" 2>/dev/null; [ -n "$killer_pid" ] && kill "$killer_pid" 2>/dev/null; exit 130' INT TERM
 
 # paso 1) se genera solo si hace falta
 
@@ -97,6 +104,17 @@ if [ "$CHAOS" = 1 ]; then #si esta la flag activada
 	chaos_pid=$! #guarda el pid para matarlo despues
 fi
 
+# paso 3b) muerte de un cliente a mitad de camino (ClientDisconnect)
+
+if [ -n "$KILL_CLIENT" ]; then
+	step "mato a $KILL_CLIENT en ${KILL_AFTER}s (no se compara su output)"
+	(
+		sleep "$KILL_AFTER"
+		docker compose kill "$KILL_CLIENT" > /dev/null 2>&1 && echo "mate al cliente $KILL_CLIENT"
+	) &
+	killer_pid=$!
+fi
+
 # paso 4) espero a los clientes
 
 step "espero a los clientes (maximo ${TIMEOUT}s)"
@@ -121,6 +139,11 @@ done
 wait $waiters #espera a tdos
 kill "$watchdog_pid" 2>/dev/null
 watchdog_pid="" #lo vacia para que no le hagan un kill de nuevo al final (ctrlC)
+# si todos los clientes terminaron antes del KILL_AFTER no hay a quien matar
+if [ -n "$killer_pid" ]; then
+	kill "$killer_pid" 2>/dev/null
+	killer_pid=""
+fi
 elapsed=$(( $(date +%s) - start )) #tiempo total
 stop_chaos #termina el chaos monkey
 
@@ -150,7 +173,7 @@ echo "logs en $LOG_DIR"
 # 6) comparacion contra lo esperado
 
 step "comparo contra expected/"
-"$PYTHON" scripts/compare.py | tee "$LOG_DIR/compare.log"
+"$PYTHON" scripts/compare.py --ignore "$KILL_CLIENT" | tee "$LOG_DIR/compare.log"
 #compare.py sale con 0 si todo coincide y con 1 si algo falla
 #PIPESTATUS es un array de bash con el código de salida de cada comando del
 # último pipe: [0] es el primero (compare.py) y [1] el segundo (tee).
