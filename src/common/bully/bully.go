@@ -1,4 +1,4 @@
-package monitor
+package bully
 
 import (
 	"fmt"
@@ -12,11 +12,11 @@ import (
 	"tp-distribuidos/common/healthcheck"
 )
 
-// Msgs por UDP como TIPO | ID del que manda 
+// Msgs por UDP como TIPO | ID del que manda
 const (
-	msgElection    = "ELECTION"    
-	msgAnswer      = "ANSWER"     
-	msgCoordinator = "COORDINATOR"  
+	msgElection    = "ELECTION"
+	msgAnswer      = "ANSWER"
+	msgCoordinator = "COORDINATOR"
 )
 
 type Peer struct {
@@ -27,24 +27,24 @@ type Peer struct {
 // La config de bully tiene, su ID, los otros monitores, puerto de la eleccion, variables para vigilar
 // el estado del lider, tiempo de espera de ANSWER dsps de ELECTION y tiempo de espera de COORDINATOR
 // dsps de recibir un ANSWER
-type BullyConfig struct {
+type Config struct {
 	ID    int
 	Peers []Peer
-	Port  int    
+	Port  int
 
 	Interval  time.Duration
 	Timeout   time.Duration
 	MaxMisses int
 
 	ElectionTimeout    time.Duration
-	CoordinatorTimeout time.Duration 
+	CoordinatorTimeout time.Duration
 }
 
 type Bully struct {
-	config   BullyConfig
+	config   Config
 	conn     net.PacketConn
-	onLead   func() 
-	onFollow func() 
+	onLead   func()
+	onFollow func()
 	done     chan struct{}
 
 	mutex     sync.Mutex
@@ -52,11 +52,11 @@ type Bully struct {
 	hasLeader bool
 	electing  bool
 
-	answers      chan struct{} 
-	coordinators chan struct{} 
+	answers      chan struct{}
+	coordinators chan struct{}
 }
 
-func NewBully(config BullyConfig, onLead, onFollow func()) (*Bully, error) {
+func New(config Config, onLead, onFollow func()) (*Bully, error) {
 	conn, err := net.ListenPacket("udp", fmt.Sprintf(":%d", config.Port))
 	if err != nil {
 		return nil, err
