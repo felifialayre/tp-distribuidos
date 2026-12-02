@@ -32,6 +32,7 @@ type GatewayConfig struct {
 	IDownloaderAmount  int
 	SorterAmount       int
 	ResultBatchSize    int // bytes; tamano a partir del cual se manda un batch de resultados al cliente
+	RecordBatchBytes   int // bytes; tamano a partir del cual se manda un batch de filas a los filters
 	ResultsExchange    string
 	MomHost            string
 	MomPort            int
@@ -156,6 +157,7 @@ func (g *Gateway) addClient(conn net.Conn) (*clientHandler, bool) {
 		g.config.IDownloaderAmount,
 		g.config.SorterAmount,
 		g.config.ResultBatchSize,
+		g.config.RecordBatchBytes,
 	)
 	g.clients[client.clientID] = client
 	return client, true

@@ -30,6 +30,7 @@ services:
       IDOWNLOADER_AMOUNT: "1"
       SORTER_AMOUNT: "1"
       RESULT_BATCH_SIZE: "1048576"
+      RECORD_BATCH_BYTES: "262144"
       INPUT_RESULTS_EXCHANGE: results
       MOM_HOST: rabbitmq
       MOM_PORT: "5672"
@@ -53,6 +54,7 @@ services:
       IDOWNLOADER_AMOUNT: "1"
       SORTER_AMOUNT: "1"
       RESULT_BATCH_SIZE: "1048576"
+      RECORD_BATCH_BYTES: "262144"
       INPUT_RESULTS_EXCHANGE: results
       MOM_HOST: rabbitmq
       MOM_PORT: "5672"

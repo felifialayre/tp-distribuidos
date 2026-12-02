@@ -30,6 +30,7 @@ func loadConfig() (gateway.GatewayConfig, error) {
 		IDownloaderAmount:  env.Int("IDOWNLOADER_AMOUNT"),
 		SorterAmount:       env.Int("SORTER_AMOUNT"),
 		ResultBatchSize:    env.IntOr("RESULT_BATCH_SIZE", _DEFAULT_RESULT_BATCH_SIZE),
+		RecordBatchBytes:   env.Int("RECORD_BATCH_BYTES"),
 		ResultsExchange:    env.String("INPUT_RESULTS_EXCHANGE"),
 		MomHost:            env.String("MOM_HOST"),
 		MomPort:            env.Int("MOM_PORT"),
@@ -42,6 +43,9 @@ func loadConfig() (gateway.GatewayConfig, error) {
 	}
 	if config.ResultBatchSize < 1 || config.ResultBatchSize > external.MaxResultBatchSize {
 		return config, fmt.Errorf("RESULT_BATCH_SIZE must be a number of bytes between 1 and %d", external.MaxResultBatchSize)
+	}
+	if config.RecordBatchBytes < 1 {
+		return config, errors.New("RECORD_BATCH_BYTES must be a positive number of bytes")
 	}
 	return config, nil
 }

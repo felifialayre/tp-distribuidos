@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"tp-distribuidos/common/barrier"
+	"tp-distribuidos/common/batch"
 	"tp-distribuidos/common/dedup"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/parquet_row"
@@ -46,14 +47,18 @@ type clientHandler struct {
 	// los resultados no se mandan de a uno, se juntan por consulta hasta llegar a
 	// resultBatchSize bytes o hasta que termina la consulta (llegan todos sus EndOfResults)
 	resultBatchSize int
-	batches         map[external.Query]*external.ResultBuffer
+	resultBatches   map[external.Query]*external.ResultBuffer
+
+	// las filas no se publican de a una, se juntan por replica del filter hasta llegar a
+	// recordBatchBytes o hasta el EOF. Si el cliente se desconecta lo que quedo se tira
+	filterBatcher *batch.Batcher[string, inner.ClientRecord]
 }
 
-func newClientHandler(clientID, gatewayID string, conn net.Conn, mom middleware.MultiRabbitMiddleware, exchange string, filterKeys []string, joinAmount, aboveAverageAmount, idownloaderAmount, sorterAmount, resultBatchSize int) *clientHandler {
+func newClientHandler(clientID, gatewayID string, conn net.Conn, mom middleware.MultiRabbitMiddleware, exchange string, filterKeys []string, joinAmount, aboveAverageAmount, idownloaderAmount, sorterAmount, resultBatchSize, recordBatchBytes int) *clientHandler {
 	clientSocket := socket.New(conn)
 	clientSocket.WriteTimeout = clientWriteTimeout
 	clientSocket.ReadTimeout = clientReadTimeout
-	return &clientHandler{
+	h := &clientHandler{
 		clientID:   clientID,
 		gatewayID:  gatewayID,
 		conn:       conn,
@@ -79,8 +84,10 @@ func newClientHandler(clientID, gatewayID string, conn net.Conn, mom middleware.
 		processedQ5: make(map[int]*dedup.Set),
 
 		resultBatchSize: resultBatchSize,
-		batches:         make(map[external.Query]*external.ResultBuffer),
+		resultBatches:   make(map[external.Query]*external.ResultBuffer),
 	}
+	h.filterBatcher = batch.NewBatcher(recordBatchBytes, inner.ClientRecordSize, h.publishRecords)
+	return h
 }
 
 func (h *clientHandler) run() bool {
@@ -115,7 +122,7 @@ func (h *clientHandler) handleBatch() error {
 		return err
 	}
 	for _, row := range rows {
-		if err := h.publishRecord(row); err != nil {
+		if err := h.addRecord(row); err != nil {
 			return err
 		}
 	}
@@ -124,6 +131,10 @@ func (h *clientHandler) handleBatch() error {
 
 func (h *clientHandler) handleEndOfRecords() error {
 	slog.Info("End of records", "client", h.clientID)
+	// las filas que quedaron juntando tienen que llegar a los filters antes que el EOF
+	if err := h.filterBatcher.Flush(); err != nil {
+		return err
+	}
 	return h.publishEndOfRecords()
 }
 
@@ -230,10 +241,10 @@ func (h *clientHandler) addResult(query external.Query, fields []string) error {
 		return nil // la consulta ya cerro, resultado repetido o tardio
 	}
 
-	batch, ok := h.batches[query]
+	batch, ok := h.resultBatches[query]
 	if !ok {
 		batch = external.NewResultBuffer(query)
-		h.batches[query] = batch
+		h.resultBatches[query] = batch
 	}
 
 	if batch.Len() > 0 && batch.Size()+external.RowSize(fields) > h.resultBatchSize {
@@ -250,7 +261,7 @@ func (h *clientHandler) addResult(query external.Query, fields []string) error {
 
 // flush manda lo que haya juntado de la consulta, si hay algo
 func (h *clientHandler) flush(query external.Query) error {
-	batch, ok := h.batches[query]
+	batch, ok := h.resultBatches[query]
 	if !ok || batch.Len() == 0 {
 		return nil
 	}
@@ -279,7 +290,7 @@ func (h *clientHandler) sendEndOfResults(query external.Query, sender int) error
 		return err
 	}
 
-	delete(h.batches, query)
+	delete(h.resultBatches, query)
 	return h.protocol.WriteEndOfResults(query)
 }
 
@@ -292,8 +303,9 @@ func (h *clientHandler) complete() bool {
 	return true
 }
 
-func (h *clientHandler) publishRecord(row *parquet_row.ParquetRow) error {
-	body := inner.EncodeRecord(h.recordHeader(), inner.Record{
+// addRecord agrega la fila al batch de su filter, si algun batch se lleno manda todos
+func (h *clientHandler) addRecord(row *parquet_row.ParquetRow) error {
+	record := inner.Record{
 		Name:         row.Name,
 		URL:          row.URL,
 		InLanguage:   row.InLanguage.Identifier,
@@ -302,10 +314,18 @@ func (h *clientHandler) publishRecord(row *parquet_row.ParquetRow) error {
 		SectionNames: row.SectionNames(),
 		ImageURL:     row.Image.ContentURL,
 		Abstract:     row.Abstract,
-	})
+	}
 	// la misma url va siempre a la misma replica
 	key := h.filterKeys[crc32.ChecksumIEEE([]byte(row.URL))%uint32(len(h.filterKeys))]
-	return h.mom.Publish(h.exchange, []string{key}, middleware.Message{Body: string(body)})
+	h.filterBatcher.Add(key, inner.ClientRecord{Header: h.recordHeader(), Record: record})
+	if h.filterBatcher.Full() {
+		return h.filterBatcher.Flush()
+	}
+	return nil
+}
+
+func (h *clientHandler) publishRecords(key string, records []inner.ClientRecord) error {
+	return h.mom.Publish(h.exchange, []string{key}, middleware.Message{Body: string(inner.EncodeRecords(records))})
 }
 
 func (h *clientHandler) publishEndOfRecords() error {

@@ -10,7 +10,7 @@ import (
 type Opcode uint8
 
 const (
-	OpRecord Opcode = iota + 1
+	OpRecords Opcode = iota + 1
 	OpEndOfRecords
 	OpQ1Results
 	OpEndOfResults

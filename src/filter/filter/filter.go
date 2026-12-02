@@ -143,8 +143,8 @@ func (f *Filter) Shutdown() {
 
 // un mensaje roto se descarta (nack), reintentarlo fallaria siempre. Si falla un publish el mensaje
 // esta bien: se muere sin ackear y al volver rabbit lo reentrega.
-// El ack lo maneja el MultiBatcher: los abstracts y los resultados de Q1 se juntan en batches y las
-// filas se ackean recien cuando su salida se publico
+// El ack lo maneja el MultiBatcher: los abstracts y los resultados de Q1 se juntan en batches y los
+// mensajes de filas se ackean recien cuando su salida se publico
 func (f *Filter) callback(msg middleware.Message, ack func(), nack func()) {
 	if f.err != nil {
 		return // ya fallo: no se ackea, al cerrar la conexion rabbit lo reentrega
@@ -158,14 +158,19 @@ func (f *Filter) callback(msg middleware.Message, ack func(), nack func()) {
 	}
 
 	switch op {
-	case inner.OpRecord:
-		header, record, decodeErr := inner.DecodeRecord(data)
+	case inner.OpRecords:
+		records, decodeErr := inner.DecodeRecords(data)
 		if decodeErr != nil {
-			slog.Error("Decoding record", "err", decodeErr)
+			slog.Error("Decoding records", "err", decodeErr)
 			nack()
 			return
 		}
-		err = f.handleRecord(header, record)
+		// viene un batch de filas del gateway, el mensaje se ackea entero cuando salio todo lo de sus filas
+		for _, rec := range records {
+			if err = f.handleRecord(rec.Header, rec.Record); err != nil {
+				break
+			}
+		}
 	case inner.OpEndOfRecords:
 		// el emisor no se usa, el filter no tiene barrera, reenvia el EOF al recibirlo
 		header, _, decodeErr := inner.DecodeEndOfRecords(data)
