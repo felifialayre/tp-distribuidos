@@ -29,7 +29,7 @@ func Open(path string) (*Reader, error) {
 		return nil, fmt.Errorf("parquetreader: stat %s: %w", path, err)
 	}
 
-	//parquet.OpenFile maneja todos los problemas de parquet (con la metadata al final)
+	// parquet.OpenFile maneja todos los problemas de parquet (con la metadata al final)
 	// lo deja en un formato de Go mucho mas manejable
 	pf, err := parquet.OpenFile(file, stat.Size())
 	if err != nil {
@@ -71,7 +71,7 @@ func (r *Reader) Next() (*parquetrow.ParquetRow, error) {
 
 	var firstErr error
 
-	//devuelve la columna como string
+	// devuelve la columna como string
 	text := func(name string) string {
 		value, err := toString(record[name])
 		if err != nil && firstErr == nil {
@@ -86,7 +86,7 @@ func (r *Reader) Next() (*parquetrow.ParquetRow, error) {
 		return fields
 	}
 
-	//devuelve un campo dentro de un grupo
+	// devuelve un campo dentro de un grupo
 	groupText := func(name, field string) string {
 		value, err := toString(group(name)[field])
 		if err != nil && firstErr == nil {
@@ -95,7 +95,7 @@ func (r *Reader) Next() (*parquetrow.ParquetRow, error) {
 		return value
 	}
 
-	//lo mismo que groupText pero para enteros (dentro de grupos)
+	// lo mismo que groupText pero para enteros (dentro de grupos)
 	groupInt := func(name, field string) int64 {
 		switch v := group(name)[field].(type) {
 		case nil:

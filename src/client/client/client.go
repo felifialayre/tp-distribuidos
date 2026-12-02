@@ -241,36 +241,12 @@ func (client *Client) sendParquet() error {
 		if !client.running.Load() {
 			break
 		}
-		reader, err := parquetreader.Open(file)
+		var fileSent int
+		batch, fileSent, err = client.sendFile(file, batch)
+		sent += fileSent
 		if err != nil {
-			slog.Error("Error while opening input file", "file", file, "err", err)
 			return err
 		}
-		slog.Info("Sending parquet", "file", file, "rows", reader.NumRows())
-
-		for client.running.Load() {
-			row, err := reader.Next()
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			if err != nil {
-				slog.Error("Error while reading parquet row", "err", err)
-				reader.Close()
-				return err
-			}
-
-			batch = append(batch, row)
-			if len(batch) < client.config.BatchSize {
-				continue
-			}
-			if err := client.proto.WriteBatch(batch); err != nil {
-				reader.Close()
-				return err
-			}
-			sent += len(batch)
-			batch = batch[:0]
-		}
-		reader.Close() // se cierra antes de pasar al proximo archivo
 	}
 
 	if !client.running.Load() {
@@ -290,6 +266,41 @@ func (client *Client) sendParquet() error {
 
 	slog.Info("Parquet sent", "rows", sent)
 	return nil
+}
+
+// sendFile manda las filas de un parquet en batches completos. Las que no alcanzan a llenar un batch
+// se devuelven (junto con la cantidad de filas enviadas) para seguir acumulandose con el proximo archivo.
+func (client *Client) sendFile(file string, batch []*parquetrow.ParquetRow) ([]*parquetrow.ParquetRow, int, error) {
+	reader, err := parquetreader.Open(file)
+	if err != nil {
+		slog.Error("Error while opening input file", "file", file, "err", err)
+		return batch, 0, err
+	}
+	defer reader.Close()
+	slog.Info("Sending parquet", "file", file, "rows", reader.NumRows())
+
+	sent := 0
+	for client.running.Load() {
+		row, err := reader.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			slog.Error("Error while reading parquet row", "err", err)
+			return batch, sent, err
+		}
+
+		batch = append(batch, row)
+		if len(batch) < client.config.BatchSize {
+			continue
+		}
+		if err := client.proto.WriteBatch(batch); err != nil {
+			return batch, sent, err
+		}
+		sent += len(batch)
+		batch = batch[:0]
+	}
+	return batch, sent, nil
 }
 
 // parquetFiles devuelve los .parquet del directorio
