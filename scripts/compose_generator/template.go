@@ -84,6 +84,8 @@ services:
       HTTP_MAX_RETRIES: "3"
       MAX_DOWNLOAD_MBPS: "25"
       WAL_PATH: /data/wal
+    volumes:
+      - image_downloader_{{$i}}:/data
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -112,6 +114,8 @@ services:
       MOM_HOST: rabbitmq
       MOM_PORT: "5672"
       WAL_PATH: /data/wal
+    volumes:
+      - stopwords_{{$i}}:/data
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -132,6 +136,8 @@ services:
       MOM_HOST: rabbitmq
       MOM_PORT: "5672"
       WAL_PATH: /data/wal
+    volumes:
+      - join_{{$i}}:/data
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -156,6 +162,8 @@ services:
       MOM_HOST: rabbitmq
       MOM_PORT: "5672"
       WAL_PATH: /data/wal
+    volumes:
+      - accumulator_{{$i}}:/data
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -177,6 +185,8 @@ services:
       MOM_HOST: rabbitmq
       MOM_PORT: "5672"
       WAL_PATH: /data/wal
+    volumes:
+      - reducer_{{$i}}:/data
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -196,6 +206,8 @@ services:
       MOM_HOST: rabbitmq
       MOM_PORT: "5672"
       WAL_PATH: /data/wal
+    volumes:
+      - sorter_{{$i}}:/data
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -217,6 +229,8 @@ services:
       MOM_HOST: rabbitmq
       MOM_PORT: "5672"
       WAL_PATH: /data/wal
+    volumes:
+      - join_average_{{$i}}:/data
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -237,6 +251,8 @@ services:
       MOM_HOST: rabbitmq
       MOM_PORT: "5672"
       WAL_PATH: /data/wal
+    volumes:
+      - above_average_{{$i}}:/data
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -259,9 +275,12 @@ services:
       ELECTION_PORT: "9001"
       ELECTION_TIMEOUT_MS: "1500"
       COORDINATOR_TIMEOUT_MS: "3000"
+      COMPOSE_FILE: /compose/docker-compose.yaml
+      HOST_PROJECT_DIR: ${HOST_PROJECT_DIR:-${PWD}}
     volumes:
       # con el socket de docker el monitor puede relanzar contenedores (docker-in-docker)
       - /var/run/docker.sock:/var/run/docker.sock
+      - ./docker-compose.yaml:/compose/docker-compose.yaml:ro
     # depende de todos los nodos asi compose lo frena primero en el down y no relanza lo que se esta bajando
     # (de los otros monitores no: serian dependencias circulares)
     depends_on:
@@ -288,5 +307,9 @@ services:
       - gateway_{{$g}}
 {{- end}}
     restart: "no"
-{{end -}}
+{{end}}
+volumes:
+{{- range $volume := statefulNodes $}}
+  {{$volume}}:
+{{- end}}
 `

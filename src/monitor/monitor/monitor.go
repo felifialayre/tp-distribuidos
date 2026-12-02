@@ -14,6 +14,7 @@ type MonitorConfig struct {
 	Timeout      time.Duration // cuanto se espera el pong
 	MaxMisses    int           // pings seguidos sin contestar para darlo por caido
 	RestartGrace time.Duration // despues de relanzar se espera esto antes de volver a pingear (lo que tarda en arrancar)
+	ProjectDir   string        // carpeta del proyecto en el host, para relanzar con docker compose (ver dockerRecreate)
 }
 
 // Monitor vigila y relanza los nodos, pero solo mientras es el lider (ver Bully):
@@ -67,7 +68,7 @@ func (m *Monitor) watch(node string, stop <-chan struct{}) {
 		}
 
 		slog.Warn("Node down, restarting", "node", node, "misses", misses)
-		if err := dockerStart(node); err != nil {
+		if err := dockerRecreate(node, m.config.ProjectDir); err != nil {
 			slog.Error("Restarting node", "node", node, "err", err)
 			continue // se vuelve a intentar en el proximo ping fallido
 		}

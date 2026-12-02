@@ -41,6 +41,7 @@ mkdir -p "$LOG_DIR"
 chaos_pid=""
 watchdog_pid=""
 killer_pid=""
+logs_pid=""
 
 step() { printf '\n==> %s\n' "$*"; }
 
@@ -51,7 +52,7 @@ stop_chaos() {
 		chaos_pid=""
 	fi
 }
-trap 'stop_chaos; [ -n "$watchdog_pid" ] && kill "$watchdog_pid" 2>/dev/null; [ -n "$killer_pid" ] && kill "$killer_pid" 2>/dev/null; exit 130' INT TERM
+trap 'stop_chaos; [ -n "$watchdog_pid" ] && kill "$watchdog_pid" 2>/dev/null; [ -n "$killer_pid" ] && kill "$killer_pid" 2>/dev/null; [ -n "$logs_pid" ] && kill "$logs_pid" 2>/dev/null; exit 130' INT TERM
 
 # paso 1) se genera solo si hace falta
 
@@ -80,7 +81,7 @@ fi
 # paso 2) compose build y compose up
 
 step "levanto todo de cero"
-docker compose down > /dev/null 2>&1 #los baja por si quedo algo y no lo muestra
+docker compose down --volumes > /dev/null 2>&1 #los baja por si quedo algo y no lo muestra
 rm -rf output/client_*  # borra los resultados de corridas viejas
 # la salida del build va al log, se muestra una parte en la terminal si falla
 if ! docker compose build > "$LOG_DIR/build.log" 2>&1; then
@@ -94,6 +95,11 @@ if ! docker compose up --remove-orphans --detach > "$LOG_DIR/up.log" 2>&1; then
 fi
 #se imprime la hora (desp se usa para comparar tiempos)
 start=$(date +%s)
+# los logs se guardan mientras corre: cuando un monitor relanza un nodo crea un contenedor nuevo y los
+# del viejo se pierden. Por eso --follow: imprime lo que hay y se queda esperando. Cada vez que un servicio loggea
+# algo nuevo, lo imprime.
+docker compose logs --follow --no-color > "$LOG_DIR/all.log" 2>&1 &
+logs_pid=$!
 
 # paso 3) chaos monkey
 
@@ -152,8 +158,12 @@ stop_chaos #termina el chaos monkey
 
 # 5) logs y resumen
 
+sleep 1 # que lleguen las ultimas lineas
+kill "$logs_pid" 2>/dev/null
+logs_pid=""
+# all.log tiene todo mezclado, con cada linea empezando con "servicio  |": se separa por servicio
 for s in $(docker compose config --services); do
-	docker compose logs --no-color "$s" > "$LOG_DIR/$s.log" 2>/dev/null
+	grep -E "^$s +\|" "$LOG_DIR/all.log" > "$LOG_DIR/$s.log"
 done
 
 step "resumen por nodo"

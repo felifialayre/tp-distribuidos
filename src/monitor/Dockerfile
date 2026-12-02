@@ -6,8 +6,7 @@ COPY common ./common
 COPY monitor ./monitor
 RUN CGO_ENABLED=0 GOOS=linux go build -o bin/monitor ./monitor
 
-# alpine y no busybox: hace falta el cli de docker para relanzar los nodos (docker start)
 FROM alpine:3.23
-RUN apk add --no-cache docker-cli
+RUN apk add --no-cache docker-cli docker-cli-compose
 COPY --from=builder /build/bin/monitor /monitor
 ENTRYPOINT ["./monitor"]

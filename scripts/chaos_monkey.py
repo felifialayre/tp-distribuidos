@@ -49,14 +49,16 @@ def compose_services():
 
 
 def running_services():
-    # nombres de los servicios del compose que estan corriendo (ej. filter_0)
-    out = subprocess.run(['docker', 'compose', 'ps', '--status', 'running', '--format', '{{.Service}}'],
-                         capture_output=True, text=True, check=True).stdout
-    return [s for s in out.split() if not s.startswith(EXCLUDED)]
+    result = subprocess.run(['docker', 'compose', 'ps', '--status', 'running', '--format', '{{.Service}}'],
+                            capture_output=True, text=True)
+    if result.returncode != 0:
+        return None # si justo un monitor esta recreando un contenedor (se borro el viejo y todavia no esta el nuevo)
+    return [s for s in result.stdout.split() if not s.startswith(EXCLUDED)]
 
 
 def kill(service):
-    subprocess.run(['docker', 'compose', 'kill', service], capture_output=True, check=True)
+    # False si no se pudo, por lo mismo que en running_services
+    return subprocess.run(['docker', 'compose', 'kill', service], capture_output=True).returncode == 0
 
 
 def parse_timestamp(text):
@@ -140,6 +142,8 @@ def main():
         attack += 1
         now = time.time()
         running = running_services()
+        if running is None:
+            continue  # se intenta en el proximo ataque
         monitors_alive = sum(1 for s in running if s.startswith(MONITOR))
         candidates = [s for s in running
                       if s.startswith(args.only) and not (excluded and s.startswith(excluded))
@@ -157,11 +161,12 @@ def main():
         for service in candidates:
             if killed == args.count:
                 break
+            if service.startswith(MONITOR) and monitors_alive <= 1:
+                continue  # es el ultimo monitor vivo
+            if not kill(service):
+                continue
             if service.startswith(MONITOR):
-                if monitors_alive <= 1:
-                    continue  # es el ultimo monitor vivo
                 monitors_alive -= 1
-            kill(service)
             killed += 1
             last_kill[service] = time.time()
             with state.lock:

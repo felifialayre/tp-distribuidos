@@ -5,7 +5,7 @@ up:
 
 down:
 	docker compose stop -t 5
-	docker compose down
+	docker compose down --volumes
 .PHONY: down
 
 logs:

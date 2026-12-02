@@ -127,6 +127,30 @@ func monitoredNodes(n Nodes) []string {
 	return nodes
 }
 
+// nodos que guardan su estado en un wal, cada replica tiene su volumen con el mismo nombre
+func statefulNodes(n Nodes) []string {
+	replicas := []struct {
+		name   string
+		amount int
+	}{
+		{"image_downloader", n.ImageDownloader},
+		{"stopwords", n.Stopwords},
+		{"join", n.Join},
+		{"accumulator", n.Accumulator},
+		{"reducer", n.Reducer},
+		{"sorter", n.Sorter},
+		{"join_average", n.JoinAverage},
+		{"above_average", n.AboveAverage},
+	}
+	var nodes []string
+	for _, r := range replicas {
+		for i := range r.amount {
+			nodes = append(nodes, fmt.Sprintf("%s_%d", r.name, i))
+		}
+	}
+	return nodes
+}
+
 // lo que vigila el monitor self cuando es lider: los nodos del sistema y los OTROS monitores
 // (si un monitor muere, el lider lo relanza)
 func monitoredBy(n Nodes, self int) []string {
@@ -185,6 +209,7 @@ func run() int {
 		"monitoredNodes":   monitoredNodes,
 		"monitoredBy":      monitoredBy,
 		"monitorPeers":     monitorPeers,
+		"statefulNodes":    statefulNodes,
 		"join":             strings.Join,
 	}).Parse(composeTemplate))
 

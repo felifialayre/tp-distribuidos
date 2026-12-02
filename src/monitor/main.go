@@ -43,6 +43,7 @@ func loadConfig() (monitor.MonitorConfig, monitor.BullyConfig, error) {
 		Timeout:      timeout,
 		MaxMisses:    maxMisses,
 		RestartGrace: time.Duration(env.Int("RESTART_GRACE_MS")) * time.Millisecond,
+		ProjectDir:   env.String("HOST_PROJECT_DIR"),
 	}
 	bully := monitor.BullyConfig{
 		ID:                 env.Int("MONITOR_ID"),
