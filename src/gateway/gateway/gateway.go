@@ -15,11 +15,6 @@ import (
 	"tp-distribuidos/common/protocol/inner"
 )
 
-// Sondeo del sistema operativo sobre la conexion de un cliente que no manda nada. Hace falta
-// porque un cliente que muere de golpe no manda ni FIN ni RST: el Read del clientHandler no
-// puede distinguir "se murio" de "esta tardando" y se queda colgado para siempre, con lo cual
-// run() nunca devuelve false y el ClientDisconnect no sale nunca. Con los sondeos la conexion se
-// rompe sola en ~keepAliveIdle + keepAliveCount*keepAliveInterval
 const (
 	keepAliveIdle     = 15 * time.Second
 	keepAliveInterval = 5 * time.Second

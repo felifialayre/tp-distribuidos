@@ -20,14 +20,8 @@ import (
 // viene del mismo emisor (si un filter contara EOFs, su barrera seria de 1)
 const singleGateway = 0
 
-// Cuanto puede tardar una escritura de resultados al cliente antes de darla por perdida.
-// Si el cliente muere de golpe (su contenedor se mata) no llega ni FIN ni RST, asi que el socket
-// queda medio abierto y un Write se cuelga para siempre: y el que escribe es la goroutine que
-// reparte los resultados de TODOS los clientes de este gateway. Con el deadline el Write falla,
-// sendToClient cierra al cliente, y al cerrar la conexion el Read que estaba colgado en su
-// clientHandler vuelve con error, run() devuelve false y sale el ClientDisconnect.
-// Es generoso a proposito: un cliente vivo pero lento en leer no tiene que dar falso positivo
 const clientWriteTimeout = 30 * time.Second
+const clientReadTimeout = 3 * time.Minute
 
 type clientHandler struct {
 	clientID   string
@@ -58,6 +52,7 @@ type clientHandler struct {
 func newClientHandler(clientID, gatewayID string, conn net.Conn, mom middleware.MultiRabbitMiddleware, exchange string, filterKeys []string, joinAmount, aboveAverageAmount, idownloaderAmount, sorterAmount, resultBatchSize int) *clientHandler {
 	clientSocket := socket.New(conn)
 	clientSocket.WriteTimeout = clientWriteTimeout
+	clientSocket.ReadTimeout = clientReadTimeout
 	return &clientHandler{
 		clientID:   clientID,
 		gatewayID:  gatewayID,
