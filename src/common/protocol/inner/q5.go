@@ -47,7 +47,7 @@ func DecodeQ5Articles(data []byte) ([]ClientQ5Article, error) {
 	if err != nil {
 		return nil, err
 	}
-	if int64(n)*24 > int64(r.Len()) { 
+	if int64(n)*24 > int64(r.Len()) {
 		return nil, io.ErrUnexpectedEOF
 	}
 	batch := make([]ClientQ5Article, 0, n)
@@ -104,7 +104,7 @@ func DecodeQ5Result(data []byte) (Header, []Q5Article, int, int, error) {
 	if err != nil {
 		return Header{}, nil, 0, 0, err
 	}
-	if int64(n)*8 > int64(r.Len()) { 
+	if int64(n)*8 > int64(r.Len()) {
 		return Header{}, nil, 0, 0, io.ErrUnexpectedEOF
 	}
 	articles := make([]Q5Article, 0, n)
