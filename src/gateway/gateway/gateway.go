@@ -6,12 +6,24 @@ import (
 	"log/slog"
 	"net"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/protocol/external"
 	"tp-distribuidos/common/protocol/inner"
+)
+
+// Sondeo del sistema operativo sobre la conexion de un cliente que no manda nada. Hace falta
+// porque un cliente que muere de golpe no manda ni FIN ni RST: el Read del clientHandler no
+// puede distinguir "se murio" de "esta tardando" y se queda colgado para siempre, con lo cual
+// run() nunca devuelve false y el ClientDisconnect no sale nunca. Con los sondeos la conexion se
+// rompe sola en ~keepAliveIdle + keepAliveCount*keepAliveInterval
+const (
+	keepAliveIdle     = 15 * time.Second
+	keepAliveInterval = 5 * time.Second
+	keepAliveCount    = 3
 )
 
 type GatewayConfig struct {
@@ -136,6 +148,7 @@ func (g *Gateway) addClient(conn net.Conn) (*clientHandler, bool) {
 	if g.closing {
 		return nil, false
 	}
+	enableKeepAlive(conn)
 	client := newClientHandler(
 		uuid.NewString(),
 		g.config.GatewayID,
@@ -151,6 +164,22 @@ func (g *Gateway) addClient(conn net.Conn) (*clientHandler, bool) {
 	)
 	g.clients[client.clientID] = client
 	return client, true
+}
+
+func enableKeepAlive(conn net.Conn) {
+	tcpConn, ok := conn.(*net.TCPConn)
+	if !ok {
+		return
+	}
+	config := net.KeepAliveConfig{
+		Enable:   true,
+		Idle:     keepAliveIdle,
+		Interval: keepAliveInterval,
+		Count:    keepAliveCount,
+	}
+	if err := tcpConn.SetKeepAliveConfig(config); err != nil {
+		slog.Warn("No se pudo configurar el keep alive del cliente", "err", err)
+	}
 }
 
 func (g *Gateway) getClient(clientID string) *clientHandler {
@@ -170,7 +199,23 @@ func (g *Gateway) handleClient(client *clientHandler) {
 	defer g.wg.Done()
 	if !client.run() {
 		g.closeClient(client)
+		g.notifyDisconnect(client)
 	}
+}
+
+func (g *Gateway) notifyDisconnect(client *clientHandler) {
+	if g.isClosing() {
+		return
+	}
+	if err := client.publishClientDisconnect(); err != nil && !g.isClosing() {
+		slog.Error("Avisando que el cliente se desconecto", "client", client.clientID, "err", err)
+	}
+}
+
+func (g *Gateway) isClosing() bool {
+	g.mutex.Lock()
+	defer g.mutex.Unlock()
+	return g.closing
 }
 
 func (g *Gateway) closeClient(client *clientHandler) {

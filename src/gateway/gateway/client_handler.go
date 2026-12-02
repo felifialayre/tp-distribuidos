@@ -5,6 +5,7 @@ import (
 	"hash/crc32"
 	"log/slog"
 	"net"
+	"time"
 
 	"tp-distribuidos/common/barrier"
 	"tp-distribuidos/common/dedup"
@@ -18,6 +19,15 @@ import (
 // cada cliente tiene un solo gateway, asi que el EOF que va a los filters siempre
 // viene del mismo emisor (si un filter contara EOFs, su barrera seria de 1)
 const singleGateway = 0
+
+// Cuanto puede tardar una escritura de resultados al cliente antes de darla por perdida.
+// Si el cliente muere de golpe (su contenedor se mata) no llega ni FIN ni RST, asi que el socket
+// queda medio abierto y un Write se cuelga para siempre: y el que escribe es la goroutine que
+// reparte los resultados de TODOS los clientes de este gateway. Con el deadline el Write falla,
+// sendToClient cierra al cliente, y al cerrar la conexion el Read que estaba colgado en su
+// clientHandler vuelve con error, run() devuelve false y sale el ClientDisconnect.
+// Es generoso a proposito: un cliente vivo pero lento en leer no tiene que dar falso positivo
+const clientWriteTimeout = 30 * time.Second
 
 type clientHandler struct {
 	clientID   string
@@ -46,11 +56,13 @@ type clientHandler struct {
 }
 
 func newClientHandler(clientID, gatewayID string, conn net.Conn, mom middleware.MultiRabbitMiddleware, exchange string, filterKeys []string, joinAmount, aboveAverageAmount, idownloaderAmount, sorterAmount, resultBatchSize int) *clientHandler {
+	clientSocket := socket.New(conn)
+	clientSocket.WriteTimeout = clientWriteTimeout
 	return &clientHandler{
 		clientID:   clientID,
 		gatewayID:  gatewayID,
 		conn:       conn,
-		protocol:   external.NewExternalProtocol(socket.New(conn)),
+		protocol:   external.NewExternalProtocol(clientSocket),
 		mom:        mom,
 		exchange:   exchange,
 		filterKeys: filterKeys,
@@ -304,6 +316,11 @@ func (h *clientHandler) publishRecord(row *parquet_row.ParquetRow) error {
 func (h *clientHandler) publishEndOfRecords() error {
 	eof := inner.EncodeEndOfRecords(h.header(), singleGateway)
 	return h.mom.Publish(h.exchange, h.filterKeys, middleware.Message{Body: string(eof)}) // a todas las replicas
+}
+
+func (h *clientHandler) publishClientDisconnect() error {
+	disconnect := inner.EncodeClientDisconnect(h.header())
+	return h.mom.Publish(h.exchange, h.filterKeys, middleware.Message{Body: string(disconnect)}) // a todas las replicas
 }
 
 func (h *clientHandler) header() inner.Header {
