@@ -24,7 +24,7 @@ services:
       SERVER_PORT: "8080"
       OUTPUT_FILTER_EXCHANGE: records
       FILTER_PREFIX: filter
-      FILTER_AMOUNT: "2"
+      FILTER_AMOUNT: "7"
       JOIN_AMOUNT: "2"
       ABOVE_AVERAGE_AMOUNT: "2"
       IDOWNLOADER_AMOUNT: "1"
@@ -47,7 +47,7 @@ services:
       SERVER_PORT: "8080"
       OUTPUT_FILTER_EXCHANGE: records
       FILTER_PREFIX: filter
-      FILTER_AMOUNT: "2"
+      FILTER_AMOUNT: "7"
       JOIN_AMOUNT: "2"
       ABOVE_AVERAGE_AMOUNT: "2"
       IDOWNLOADER_AMOUNT: "1"
@@ -104,6 +104,116 @@ services:
       rabbitmq:
         condition: service_healthy
 
+  filter_2:
+    container_name: filter_2
+    build:
+      context: ./src
+      dockerfile: filter/Dockerfile
+    environment:
+      INPUT_GATEWAY_EXCHANGE: records
+      FILTER_PREFIX: filter
+      FILTER_ID: "2"
+      OUTPUT_STOPWORDS_EXCHANGE: stopwords
+      STOPWORDS_PREFIX: stopwords
+      STOPWORDS_AMOUNT: "3"
+      OUTPUT_IDOWNLOADER_EXCHANGE: image_downloader
+      IDOWNLOADER_PREFIX: image_downloader
+      IDOWNLOADER_AMOUNT: "1"
+      MOM_HOST: rabbitmq
+      MOM_PORT: "5672"
+      OUTPUT_GATEWAY_EXCHANGE: results
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  filter_3:
+    container_name: filter_3
+    build:
+      context: ./src
+      dockerfile: filter/Dockerfile
+    environment:
+      INPUT_GATEWAY_EXCHANGE: records
+      FILTER_PREFIX: filter
+      FILTER_ID: "3"
+      OUTPUT_STOPWORDS_EXCHANGE: stopwords
+      STOPWORDS_PREFIX: stopwords
+      STOPWORDS_AMOUNT: "3"
+      OUTPUT_IDOWNLOADER_EXCHANGE: image_downloader
+      IDOWNLOADER_PREFIX: image_downloader
+      IDOWNLOADER_AMOUNT: "1"
+      MOM_HOST: rabbitmq
+      MOM_PORT: "5672"
+      OUTPUT_GATEWAY_EXCHANGE: results
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  filter_4:
+    container_name: filter_4
+    build:
+      context: ./src
+      dockerfile: filter/Dockerfile
+    environment:
+      INPUT_GATEWAY_EXCHANGE: records
+      FILTER_PREFIX: filter
+      FILTER_ID: "4"
+      OUTPUT_STOPWORDS_EXCHANGE: stopwords
+      STOPWORDS_PREFIX: stopwords
+      STOPWORDS_AMOUNT: "3"
+      OUTPUT_IDOWNLOADER_EXCHANGE: image_downloader
+      IDOWNLOADER_PREFIX: image_downloader
+      IDOWNLOADER_AMOUNT: "1"
+      MOM_HOST: rabbitmq
+      MOM_PORT: "5672"
+      OUTPUT_GATEWAY_EXCHANGE: results
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  filter_5:
+    container_name: filter_5
+    build:
+      context: ./src
+      dockerfile: filter/Dockerfile
+    environment:
+      INPUT_GATEWAY_EXCHANGE: records
+      FILTER_PREFIX: filter
+      FILTER_ID: "5"
+      OUTPUT_STOPWORDS_EXCHANGE: stopwords
+      STOPWORDS_PREFIX: stopwords
+      STOPWORDS_AMOUNT: "3"
+      OUTPUT_IDOWNLOADER_EXCHANGE: image_downloader
+      IDOWNLOADER_PREFIX: image_downloader
+      IDOWNLOADER_AMOUNT: "1"
+      MOM_HOST: rabbitmq
+      MOM_PORT: "5672"
+      OUTPUT_GATEWAY_EXCHANGE: results
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  filter_6:
+    container_name: filter_6
+    build:
+      context: ./src
+      dockerfile: filter/Dockerfile
+    environment:
+      INPUT_GATEWAY_EXCHANGE: records
+      FILTER_PREFIX: filter
+      FILTER_ID: "6"
+      OUTPUT_STOPWORDS_EXCHANGE: stopwords
+      STOPWORDS_PREFIX: stopwords
+      STOPWORDS_AMOUNT: "3"
+      OUTPUT_IDOWNLOADER_EXCHANGE: image_downloader
+      IDOWNLOADER_PREFIX: image_downloader
+      IDOWNLOADER_AMOUNT: "1"
+      MOM_HOST: rabbitmq
+      MOM_PORT: "5672"
+      OUTPUT_GATEWAY_EXCHANGE: results
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
   image_downloader_0:
     container_name: image_downloader_0
     build:
@@ -113,7 +223,7 @@ services:
       INPUT_FILTER_EXCHANGE: image_downloader
       IDOWNLOADER_PREFIX: image_downloader
       IDOWNLOADER_ID: "0"
-      FILTER_AMOUNT: "2"
+      FILTER_AMOUNT: "7"
       IDOWNLOADER_WORKERS: "2"
       OUTPUT_GATEWAY_EXCHANGE: results
       MOM_HOST: rabbitmq
@@ -136,7 +246,7 @@ services:
       INPUT_FILTER_EXCHANGE: stopwords
       STOPWORDS_PREFIX: stopwords
       STOPWORDS_ID: "0"
-      FILTER_AMOUNT: "2"
+      FILTER_AMOUNT: "7"
       OUTPUT_JOIN_EXCHANGE: join
       JOIN_PREFIX: join
       JOIN_AMOUNT: "2"
@@ -163,7 +273,7 @@ services:
       INPUT_FILTER_EXCHANGE: stopwords
       STOPWORDS_PREFIX: stopwords
       STOPWORDS_ID: "1"
-      FILTER_AMOUNT: "2"
+      FILTER_AMOUNT: "7"
       OUTPUT_JOIN_EXCHANGE: join
       JOIN_PREFIX: join
       JOIN_AMOUNT: "2"
@@ -190,7 +300,7 @@ services:
       INPUT_FILTER_EXCHANGE: stopwords
       STOPWORDS_PREFIX: stopwords
       STOPWORDS_ID: "2"
-      FILTER_AMOUNT: "2"
+      FILTER_AMOUNT: "7"
       OUTPUT_JOIN_EXCHANGE: join
       JOIN_PREFIX: join
       JOIN_AMOUNT: "2"
@@ -434,7 +544,7 @@ services:
       context: ./src
       dockerfile: monitor/Dockerfile
     environment:
-      MONITORED_NODES: gateway_0,gateway_1,filter_0,filter_1,image_downloader_0,stopwords_0,stopwords_1,stopwords_2,join_0,join_1,accumulator_0,accumulator_1,reducer_0,reducer_1,sorter_0,join_average_0,join_average_1,above_average_0,above_average_1,monitor_1,monitor_2
+      MONITORED_NODES: gateway_0,gateway_1,filter_0,filter_1,filter_2,filter_3,filter_4,filter_5,filter_6,image_downloader_0,stopwords_0,stopwords_1,stopwords_2,join_0,join_1,accumulator_0,accumulator_1,reducer_0,reducer_1,sorter_0,join_average_0,join_average_1,above_average_0,above_average_1,monitor_1,monitor_2
       HEALTHCHECK_INTERVAL_MS: "1000"
       HEALTHCHECK_TIMEOUT_MS: "500"
       HEALTHCHECK_MAX_MISSES: "3"
@@ -455,6 +565,11 @@ services:
       - gateway_1
       - filter_0
       - filter_1
+      - filter_2
+      - filter_3
+      - filter_4
+      - filter_5
+      - filter_6
       - image_downloader_0
       - stopwords_0
       - stopwords_1
@@ -477,7 +592,7 @@ services:
       context: ./src
       dockerfile: monitor/Dockerfile
     environment:
-      MONITORED_NODES: gateway_0,gateway_1,filter_0,filter_1,image_downloader_0,stopwords_0,stopwords_1,stopwords_2,join_0,join_1,accumulator_0,accumulator_1,reducer_0,reducer_1,sorter_0,join_average_0,join_average_1,above_average_0,above_average_1,monitor_0,monitor_2
+      MONITORED_NODES: gateway_0,gateway_1,filter_0,filter_1,filter_2,filter_3,filter_4,filter_5,filter_6,image_downloader_0,stopwords_0,stopwords_1,stopwords_2,join_0,join_1,accumulator_0,accumulator_1,reducer_0,reducer_1,sorter_0,join_average_0,join_average_1,above_average_0,above_average_1,monitor_0,monitor_2
       HEALTHCHECK_INTERVAL_MS: "1000"
       HEALTHCHECK_TIMEOUT_MS: "500"
       HEALTHCHECK_MAX_MISSES: "3"
@@ -498,6 +613,11 @@ services:
       - gateway_1
       - filter_0
       - filter_1
+      - filter_2
+      - filter_3
+      - filter_4
+      - filter_5
+      - filter_6
       - image_downloader_0
       - stopwords_0
       - stopwords_1
@@ -520,7 +640,7 @@ services:
       context: ./src
       dockerfile: monitor/Dockerfile
     environment:
-      MONITORED_NODES: gateway_0,gateway_1,filter_0,filter_1,image_downloader_0,stopwords_0,stopwords_1,stopwords_2,join_0,join_1,accumulator_0,accumulator_1,reducer_0,reducer_1,sorter_0,join_average_0,join_average_1,above_average_0,above_average_1,monitor_0,monitor_1
+      MONITORED_NODES: gateway_0,gateway_1,filter_0,filter_1,filter_2,filter_3,filter_4,filter_5,filter_6,image_downloader_0,stopwords_0,stopwords_1,stopwords_2,join_0,join_1,accumulator_0,accumulator_1,reducer_0,reducer_1,sorter_0,join_average_0,join_average_1,above_average_0,above_average_1,monitor_0,monitor_1
       HEALTHCHECK_INTERVAL_MS: "1000"
       HEALTHCHECK_TIMEOUT_MS: "500"
       HEALTHCHECK_MAX_MISSES: "3"
@@ -541,6 +661,11 @@ services:
       - gateway_1
       - filter_0
       - filter_1
+      - filter_2
+      - filter_3
+      - filter_4
+      - filter_5
+      - filter_6
       - image_downloader_0
       - stopwords_0
       - stopwords_1

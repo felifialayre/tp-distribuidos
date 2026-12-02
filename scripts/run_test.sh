@@ -10,6 +10,7 @@
 #   DELAY=10       segundos antes del primer ataque
 #   ONLY=          solo mata servicios que empiecen con esto (ej. stopwords)
 #   EXCLUDE=       no mata los que empiecen con esto (lista separada por comas)
+#   LEADER_EVERY=0 cada cuantos ataques mata al monitor lider (0: nunca)
 #   TIMEOUT=7200   segundos maximos esperando a los clientes: si se pasa los corta y la comparacion falla
 #   KILL_CLIENT=   nombre de un cliente a matar a mitad de la corrida, para probar el ClientDisconnect.
 #                  No se compara su output (esta incompleto a proposito): lo que se prueba es que los
@@ -29,6 +30,7 @@ COOLDOWN=${COOLDOWN:-15}
 DELAY=${DELAY:-10}
 ONLY=${ONLY:-}
 EXCLUDE=${EXCLUDE:-}
+LEADER_EVERY=${LEADER_EVERY:-0}
 TIMEOUT=${TIMEOUT:-7200}
 KILL_CLIENT=${KILL_CLIENT:-}
 KILL_AFTER=${KILL_AFTER:-30}
@@ -97,10 +99,11 @@ start=$(date +%s)
 
 if [ "$CHAOS" = 1 ]; then #si esta la flag activada
   #imprime la configuracion
-	step "chaos monkey: uno cada ${INTERVAL}s (de a $COUNT), cooldown ${COOLDOWN}s, arranca en ${DELAY}s${ONLY:+, solo $ONLY}${EXCLUDE:+, sin $EXCLUDE}"
+	step "chaos monkey: uno cada ${INTERVAL}s (de a $COUNT), cooldown ${COOLDOWN}s, arranca en ${DELAY}s${ONLY:+, solo $ONLY}${EXCLUDE:+, sin $EXCLUDE}$([ "$LEADER_EVERY" -gt 0 ] && echo ", al lider cada $LEADER_EVERY")"
 	# tee se usa para poder mandar la salida a los logs y al output de la terminal
 	"$PYTHON" scripts/chaos_monkey.py --interval "$INTERVAL" --count "$COUNT" --cooldown "$COOLDOWN" \
-		--delay "$DELAY" --only "$ONLY" --exclude "$EXCLUDE" > >(tee "$LOG_DIR/chaos.log") 2>&1 &
+		--delay "$DELAY" --only "$ONLY" --exclude "$EXCLUDE" --leader-every "$LEADER_EVERY" \
+		> >(tee "$LOG_DIR/chaos.log") 2>&1 &
 	chaos_pid=$! #guarda el pid para matarlo despues
 fi
 
@@ -155,18 +158,28 @@ done
 
 step "resumen por nodo"
 # duplicados: mensajes que ya se habian procesado, reenviados por un nodo que se cayo y volvio
-printf '%-20s %8s %10s %10s %11s\n' nodo muertes revividos snapshots duplicados
+# recuperacion: segundos promedio desde que el chaos lo mato hasta que un monitor lo levanto
+# (salen de las lineas "levanto a X (Ns despues)" que imprime el chaos monkey)
+printf '%-20s %8s %10s %13s %10s %11s\n' nodo muertes revividos recuperacion snapshots duplicados
 for s in $(docker compose config --services | grep -Ev '^(client_|rabbitmq$|gateway_)' | sort); do
 	f="$LOG_DIR/$s.log"
-	kills=$(grep -c " mate a $s\$" "$LOG_DIR/chaos.log" 2>/dev/null)
+	kills=$(grep -cE " mate a $s( \(lider\))?\$" "$LOG_DIR/chaos.log" 2>/dev/null)
 	revived=$(cat "$LOG_DIR"/monitor_*.log | grep 'Node restarted' | grep -c "node=$s\$")
+	recovery=$(grep " levanto a $s (" "$LOG_DIR/chaos.log" 2>/dev/null | sed -E 's/.*\(([0-9.]+)s despues\)/\1/' |
+		awk '{sum += $1; n++} END {if (n) printf "%.1fs", sum / n; else print "-"}')
 	snapshots=$(grep -c 'Snapshot loaded' "$f")
 	duplicates=$(grep -ci 'duplicad\|repetida' "$f")
-	printf '%-20s %8s %10s %10s %11s\n' "$s" "${kills:-0}" "$revived" "$snapshots" "$duplicates"
+	printf '%-20s %8s %10s %13s %10s %11s\n' "$s" "${kills:-0}" "$revived" "$recovery" "$snapshots" "$duplicates"
 done
 elections=$(cat "$LOG_DIR"/monitor_*.log | grep -c 'Leader down, starting election')
 echo
 echo "elecciones de lider (monitor): $elections"
+if [ "$CHAOS" = 1 ]; then
+	# promedio y maximo de todas las recuperaciones, con el nodo que mas tardo
+	grep ' levanto a .* despues)' "$LOG_DIR/chaos.log" | sed -E 's/.* levanto a ([^ ]+) \(([0-9.]+)s despues\)/\2 \1/' |
+		awk '{sum += $1; n++; if ($1 > max) {max = $1; node = $2}}
+			END {if (n) printf "recuperacion: promedio %.1fs, maxima %.1fs (%s)\n", sum / n, max, node}'
+fi
 echo "tiempo total: $((elapsed / 60))m $((elapsed % 60))s"
 echo "logs en $LOG_DIR"
 
