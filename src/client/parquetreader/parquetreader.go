@@ -59,10 +59,6 @@ func Open(path string) (*Reader, error) {
 	}, nil
 }
 
-func (r *Reader) Columns() []string {
-	return r.columns
-}
-
 func (r *Reader) NumRows() int64 {
 	return r.reader.NumRows()
 }
