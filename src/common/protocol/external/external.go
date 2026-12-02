@@ -48,7 +48,7 @@ type Protocol struct {
 	socket *socket.Socket
 }
 
-func New(s *socket.Socket) *Protocol {
+func NewProtocol(s *socket.Socket) *Protocol {
 	return &Protocol{socket: s}
 }
 

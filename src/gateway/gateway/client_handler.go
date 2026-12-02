@@ -62,7 +62,7 @@ func newClientHandler(clientID, gatewayID string, conn net.Conn, mom middleware.
 		clientID:   clientID,
 		gatewayID:  gatewayID,
 		conn:       conn,
-		protocol:   external.New(clientSocket),
+		protocol:   external.NewProtocol(clientSocket),
 		mom:        mom,
 		exchange:   exchange,
 		filterKeys: filterKeys,

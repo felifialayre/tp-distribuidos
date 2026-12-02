@@ -57,7 +57,7 @@ func NewClient(config ClientConfig) (*Client, error) {
 	}
 
 	client := &Client{
-		proto:  external.New(sock),
+		proto:  external.NewProtocol(sock),
 		config: config,
 	}
 	client.running.Store(true)
