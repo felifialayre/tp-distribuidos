@@ -28,7 +28,7 @@ type clientHandler struct {
 	clientID   string
 	gatewayID  string
 	conn       net.Conn
-	protocol   *external.ExternalProtocol
+	protocol   *external.Protocol
 	mom        middleware.MultiRabbitMiddleware
 	exchange   string   // exchange al que se publican las filas
 	filterKeys []string // una clave de ruteo por replica del filter
@@ -62,7 +62,7 @@ func newClientHandler(clientID, gatewayID string, conn net.Conn, mom middleware.
 		clientID:   clientID,
 		gatewayID:  gatewayID,
 		conn:       conn,
-		protocol:   external.NewExternalProtocol(clientSocket),
+		protocol:   external.New(clientSocket),
 		mom:        mom,
 		exchange:   exchange,
 		filterKeys: filterKeys,

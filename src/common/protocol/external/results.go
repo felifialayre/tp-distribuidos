@@ -114,7 +114,7 @@ func (b *ResultBuffer) Reset() {
 	b.body = nil // no se reusa el slice, un batch con una fila enorme no tiene que dejar memoria retenida
 }
 
-func (p *ExternalProtocol) WriteResultBatch(b *ResultBuffer) error {
+func (p *Protocol) WriteResultBatch(b *ResultBuffer) error {
 	size := uint32Size + len(b.body) // cantidad de filas + las filas
 
 	msg := make([]byte, 0, 3*uint32Size+size)
@@ -127,7 +127,7 @@ func (p *ExternalProtocol) WriteResultBatch(b *ResultBuffer) error {
 }
 
 // lee todo el batch del socket de una vez y despues arma las filas desde memoria
-func (p *ExternalProtocol) ReadResultBatch() (Query, [][]string, error) {
+func (p *Protocol) ReadResultBatch() (Query, [][]string, error) {
 	query, err := p.readUint32()
 	if err != nil {
 		return 0, nil, err
@@ -206,13 +206,13 @@ func readUint32From(reader io.Reader) (uint32, error) {
 	return binary.BigEndian.Uint32(buf[:]), nil
 }
 
-func (p *ExternalProtocol) WriteEndOfResults(query Query) error {
+func (p *Protocol) WriteEndOfResults(query Query) error {
 	msg := binary.BigEndian.AppendUint32(nil, uint32(EndOfResults))
 	msg = binary.BigEndian.AppendUint32(msg, uint32(query))
 	return p.socket.Send(msg)
 }
 
-func (p *ExternalProtocol) ReadEndOfResults() (Query, error) {
+func (p *Protocol) ReadEndOfResults() (Query, error) {
 	query, err := p.readUint32()
 	if err != nil {
 		return 0, err

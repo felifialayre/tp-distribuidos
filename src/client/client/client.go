@@ -37,7 +37,7 @@ type ClientConfig struct {
 }
 
 type Client struct {
-	proto   *external.ExternalProtocol
+	proto   *external.Protocol
 	running atomic.Bool
 	config  ClientConfig
 }
@@ -57,7 +57,7 @@ func NewClient(config ClientConfig) (*Client, error) {
 	}
 
 	client := &Client{
-		proto:  external.NewExternalProtocol(sock),
+		proto:  external.New(sock),
 		config: config,
 	}
 	client.running.Store(true)

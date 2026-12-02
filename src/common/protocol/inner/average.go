@@ -1,0 +1,74 @@
+package inner
+
+import (
+	"bytes"
+	"io"
+)
+
+// PartialAverage es el promedio parcial de un accumulator, guardado como suma y cantidad
+// para poder juntar los de todos: palabras y abstracts anteriores a 2021.
+// accumulator -> join average
+type PartialAverage struct {
+	Words     uint64
+	Abstracts uint64
+}
+
+func EncodePartialAverage(h Header, p PartialAverage, sender int) []byte {
+	msg := appendHeader(make([]byte, 0, headerSize(h)+20), OpPartialAverage, h)
+	msg = appendUint64(msg, p.Words)
+	msg = appendUint64(msg, p.Abstracts)
+	return appendUint32(msg, uint32(sender))
+}
+
+func DecodePartialAverage(data []byte) (Header, PartialAverage, int, error) {
+	r := bytes.NewReader(data)
+
+	h, err := readHeader(r, OpPartialAverage)
+	if err != nil {
+		return Header{}, PartialAverage{}, 0, err
+	}
+	words, err := readUint64(r)
+	if err != nil {
+		return Header{}, PartialAverage{}, 0, err
+	}
+	abstracts, err := readUint64(r)
+	if err != nil {
+		return Header{}, PartialAverage{}, 0, err
+	}
+	sender, err := readUint32(r)
+	if err != nil {
+		return Header{}, PartialAverage{}, 0, err
+	}
+	if r.Len() != 0 {
+		return Header{}, PartialAverage{}, 0, io.ErrShortBuffer
+	}
+	return h, PartialAverage{Words: words, Abstracts: abstracts}, int(sender), nil
+}
+
+// Average es el promedio de palabras de los abstracts anteriores a 2021
+// join average -> above average filter
+type Average struct {
+	Value float64
+}
+
+func EncodeAverage(h Header, avg Average) []byte {
+	msg := appendHeader(make([]byte, 0, headerSize(h)+8), OpAverage, h)
+	return appendFloat64(msg, avg.Value)
+}
+
+func DecodeAverage(data []byte) (Header, Average, error) {
+	r := bytes.NewReader(data)
+
+	h, err := readHeader(r, OpAverage)
+	if err != nil {
+		return Header{}, Average{}, err
+	}
+	value, err := readFloat64(r)
+	if err != nil {
+		return Header{}, Average{}, err
+	}
+	if r.Len() != 0 {
+		return Header{}, Average{}, io.ErrShortBuffer
+	}
+	return h, Average{Value: value}, nil
+}

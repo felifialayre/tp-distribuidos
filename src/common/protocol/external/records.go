@@ -10,7 +10,7 @@ import (
 // records: client -> gateway
 // las filas/rows que le envia
 
-func (p *ExternalProtocol) WriteEndOfRecords() error {
+func (p *Protocol) WriteEndOfRecords() error {
 	return p.writeMsgType(EndOfRecords)
 }
 
@@ -21,7 +21,7 @@ func (p *ExternalProtocol) WriteEndOfRecords() error {
 //		uint32  cant filas/rows
 //		por cada row (parquetrow.Encode)
 
-func (p *ExternalProtocol) WriteBatch(rows []*parquetrow.ParquetRow) error {
+func (p *Protocol) WriteBatch(rows []*parquetrow.ParquetRow) error {
 	if len(rows) > MaxBatchRows {
 		return ErrBatchTooLarge
 	}
@@ -45,7 +45,7 @@ func (p *ExternalProtocol) WriteBatch(rows []*parquetrow.ParquetRow) error {
 }
 
 // lee todo el batch del socket de una vez y despues arma las filas desde memoria
-func (p *ExternalProtocol) ReadBatch() ([]*parquetrow.ParquetRow, error) {
+func (p *Protocol) ReadBatch() ([]*parquetrow.ParquetRow, error) {
 	size, err := p.readUint32()
 	if err != nil {
 		return nil, err

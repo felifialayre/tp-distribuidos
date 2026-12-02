@@ -44,20 +44,20 @@ var (
 	ErrResultTooLarge = errors.New("external: too many result fields")
 )
 
-type ExternalProtocol struct {
+type Protocol struct {
 	socket *socket.Socket
 }
 
-func NewExternalProtocol(s *socket.Socket) *ExternalProtocol {
-	return &ExternalProtocol{socket: s}
+func New(s *socket.Socket) *Protocol {
+	return &Protocol{socket: s}
 }
 
-func (p *ExternalProtocol) writeMsgType(msgType MsgType) error {
+func (p *Protocol) writeMsgType(msgType MsgType) error {
 	msg := binary.BigEndian.AppendUint32(nil, uint32(msgType))
 	return p.socket.Send(msg)
 }
 
-func (p *ExternalProtocol) ReadMsgType() (MsgType, error) {
+func (p *Protocol) ReadMsgType() (MsgType, error) {
 	value, err := p.readUint32()
 	if err != nil {
 		return 0, err
@@ -65,7 +65,7 @@ func (p *ExternalProtocol) ReadMsgType() (MsgType, error) {
 	return MsgType(value), nil
 }
 
-func (p *ExternalProtocol) readUint32() (uint32, error) {
+func (p *Protocol) readUint32() (uint32, error) {
 	var buf [uint32Size]byte
 	if err := p.socket.Receive(buf[:]); err != nil {
 		return 0, err
@@ -73,6 +73,6 @@ func (p *ExternalProtocol) readUint32() (uint32, error) {
 	return binary.BigEndian.Uint32(buf[:]), nil
 }
 
-func (p *ExternalProtocol) Close() error {
+func (p *Protocol) Close() error {
 	return p.socket.Close()
 }
