@@ -1,8 +1,6 @@
 package main
 
 import (
-	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -10,7 +8,6 @@ import (
 
 	"tp-distribuidos/common/envconfig"
 	"tp-distribuidos/common/healthcheck"
-	"tp-distribuidos/common/protocol/external"
 	"tp-distribuidos/gateway/gateway"
 )
 
@@ -35,19 +32,7 @@ func loadConfig() (gateway.GatewayConfig, error) {
 		MomHost:            env.String("MOM_HOST"),
 		MomPort:            env.Int("MOM_PORT"),
 	}
-	if err := env.Err(); err != nil {
-		return config, err
-	}
-	if config.FilterAmount < 1 || config.JoinAmount < 1 || config.AboveAverageAmount < 1 || config.IDownloaderAmount < 1 || config.SorterAmount < 1 {
-		return config, errors.New("FILTER_AMOUNT, JOIN_AMOUNT, ABOVE_AVERAGE_AMOUNT, IDOWNLOADER_AMOUNT and SORTER_AMOUNT must be positive numbers")
-	}
-	if config.ResultBatchSize < 1 || config.ResultBatchSize > external.MaxResultBatchSize {
-		return config, fmt.Errorf("RESULT_BATCH_SIZE must be a number of bytes between 1 and %d", external.MaxResultBatchSize)
-	}
-	if config.RecordBatchBytes < 1 {
-		return config, errors.New("RECORD_BATCH_BYTES must be a positive number of bytes")
-	}
-	return config, nil
+	return config, env.Err()
 }
 
 func run() int {

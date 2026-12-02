@@ -50,6 +50,9 @@ type Gateway struct {
 }
 
 func NewGateway(config GatewayConfig) (*Gateway, error) {
+	if err := validateConfig(config); err != nil {
+		return nil, err
+	}
 	listener, err := net.Listen("tcp", fmt.Sprintf(":%d", config.ServerPort))
 	if err != nil {
 		return nil, err
@@ -88,6 +91,19 @@ func NewGateway(config GatewayConfig) (*Gateway, error) {
 		return nil, err
 	}
 	return g, nil
+}
+
+func validateConfig(config GatewayConfig) error {
+	if config.FilterAmount < 1 || config.JoinAmount < 1 || config.AboveAverageAmount < 1 || config.IDownloaderAmount < 1 || config.SorterAmount < 1 {
+		return errors.New("FILTER_AMOUNT, JOIN_AMOUNT, ABOVE_AVERAGE_AMOUNT, IDOWNLOADER_AMOUNT and SORTER_AMOUNT must be positive numbers")
+	}
+	if config.ResultBatchSize < 1 || config.ResultBatchSize > external.MaxResultBatchSize {
+		return fmt.Errorf("RESULT_BATCH_SIZE must be a number of bytes between 1 and %d", external.MaxResultBatchSize)
+	}
+	if config.RecordBatchBytes < 1 {
+		return errors.New("RECORD_BATCH_BYTES must be a positive number of bytes")
+	}
+	return nil
 }
 
 func (g *Gateway) Run() error {
