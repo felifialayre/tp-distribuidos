@@ -327,7 +327,7 @@ func (a *Accumulator) countsOutputs(header inner.Header, counts map[string]uint3
 		byReducer[i] = append(byReducer[i], inner.WordCount{Word: word, Count: counts[word]})
 	}
 	var outputs []output
-	// claro manda de a chunks, habria que usar el multibatcher
+	// se parte a mano y no con el batcher: sale todo junto en el EOF, y el indice del chunk es su id de dedup
 	for i, list := range byReducer {
 		for index := 0; len(list) > 0; index++ {
 			chunk := list[:min(len(list), maxCountsPerMessage)]

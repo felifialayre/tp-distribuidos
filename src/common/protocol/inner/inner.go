@@ -17,7 +17,7 @@ const (
 	OpAbstracts
 	OpBiography
 	OpLangWordGroups
-	OpQ3Result
+	OpQ3Results
 	OpWords
 	OpWordCounts
 	OpQ4Result

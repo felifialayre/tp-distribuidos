@@ -132,37 +132,69 @@ type Q3Result struct {
 	Words []string
 }
 
-// Q3WordSize es lo que ocupa una palabra encodeada dentro de Q3Result (uint32 largo + bytes),
-// sirve para cortar los batches por tamano
-func Q3WordSize(word string) int {
-	return 4 + len(word)
+// Van en batch, cada uno con su header porque en un mensaje hay de varios clientes (del mismo gateway).
+// Son las palabras que completo una fila, el Seq de esa fila sirve para reconocer repetidos
+type ClientQ3Result struct {
+	Header Header
+	Result Q3Result
 }
 
-func EncodeQ3Result(h Header, res Q3Result, sender int) []byte {
-	msg := appendHeader(make([]byte, 0, headerSize(h)+4), OpQ3Result, h)
+// EncodeQ3Results arma un solo mensaje con los resultados de Q3 de varias filas (todos van al mismo gateway).
+// Formato:
+//
+//	uint8 opcode
+//	uint32 cantidad de resultados
+//	uint32 join que lo manda
+//	por resultado: ClientID, GatewayID, uint64 Seq, uint32 cantidad de palabras + cada una
+func EncodeQ3Results(batch []ClientQ3Result, sender int) []byte {
+	msg := append(make([]byte, 0, 9), byte(OpQ3Results))
+	msg = appendUint32(msg, uint32(len(batch)))
 	msg = appendUint32(msg, uint32(sender))
-	return appendStrings(msg, res.Words)
+	for _, res := range batch {
+		msg = appendItemHeader(msg, res.Header)
+		msg = appendStrings(msg, res.Result.Words)
+	}
+	return msg
 }
 
-func DecodeQ3Result(data []byte) (Header, Q3Result, int, error) {
+// ClientQ3ResultSize es lo que ocupa un resultado encodeado, sirve para cortar los batches por tamano
+func ClientQ3ResultSize(res ClientQ3Result) int {
+	size := itemHeaderSize(res.Header) + 4
+	for _, word := range res.Result.Words {
+		size += 4 + len(word)
+	}
+	return size
+}
+
+func DecodeQ3Results(data []byte) ([]ClientQ3Result, int, error) {
 	r := bytes.NewReader(data)
 
-	h, err := readHeader(r, OpQ3Result)
+	n, err := readBatchStart(r, OpQ3Results)
 	if err != nil {
-		return Header{}, Q3Result{}, 0, err
+		return nil, 0, err
 	}
 	sender, err := readUint32(r)
 	if err != nil {
-		return Header{}, Q3Result{}, 0, err
+		return nil, 0, err
 	}
-	words, err := readStrings(r)
-	if err != nil {
-		return Header{}, Q3Result{}, 0, err
+	if int64(n)*20 > int64(r.Len()) { // cada resultado ocupa al menos 3 largos de 4 bytes y el Seq
+		return nil, 0, io.ErrUnexpectedEOF
+	}
+	batch := make([]ClientQ3Result, 0, n)
+	for range n {
+		var res ClientQ3Result
+		if res.Header, err = readItemHeader(r); err != nil {
+			return nil, 0, err
+		}
+		if res.Result.Words, err = readStrings(r); err != nil {
+			return nil, 0, err
+		}
+		batch = append(batch, res)
 	}
 	if r.Len() != 0 {
-		return Header{}, Q3Result{}, 0, io.ErrShortBuffer
+		return nil, 0, io.ErrShortBuffer
 	}
-	return h, Q3Result{Words: words}, int(sender), nil
+	return batch, int(sender), nil
 }
 
 func EncodeEndOfResults(h Header, q Query, sender int) []byte {

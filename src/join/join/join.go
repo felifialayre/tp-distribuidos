@@ -47,16 +47,10 @@ type clientState struct {
 	processed *dedup.Set
 }
 
-// una palabra que ya aparecio en ingles y en frances, lista para mandar al gateway
-type q3Word struct {
-	header inner.Header
-	word   string
-}
-
 // lo que hay que mandar despues de aplicar un mensaje, el apply nunca manda
 type output struct {
-	words []q3Word      // van al batcher
-	eof   *inner.Header // se completo la barrera: flush y EndOfResults
+	results []inner.ClientQ3Result // por fila, las palabras que completo: van al batcher
+	eof     *inner.Header          // se completo la barrera: flush y EndOfResults
 }
 
 type Join struct {
@@ -64,9 +58,8 @@ type Join struct {
 	joinID                int // con el que firma los EndOfResults que emite
 	stopwordsAmount       int
 	outputGatewayExchange string
-	// la key es el header: dice cliente y gateway. Deberia ser solo del gateway a priori, pero creo que
-	// esto puede no cambiar mucho asi que lo dejo asi por ahora
-	gatewayBatcher *batch.Batcher[inner.Header, string]
+	// un batch por gateway, con las palabras de filas de varios clientes (cada una con su header)
+	gatewayBatcher *batch.Batcher[string, inner.ClientQ3Result]
 	batches        *batch.MultiBatcher // maneja cuando mandar y los acks
 	clients        map[string]*clientState
 	closed         *closed.Set // clientes que ya mandaron su EndOfResults: lo que llegue de ellos se descarta
@@ -109,7 +102,7 @@ func NewJoin(config Config) (*Join, error) {
 		return nil, err
 	}
 	j.mom = mom
-	j.gatewayBatcher = batch.NewBatcher(config.BatchBytes, inner.Q3WordSize, j.publishQ3Result)
+	j.gatewayBatcher = batch.NewBatcher(config.BatchBytes, inner.ClientQ3ResultSize, j.publishQ3Results)
 	j.batches = batch.NewMultiBatcher(middleware.DefaultPrefetch, wal, j.gatewayBatcher)
 	return j, nil
 }
@@ -159,8 +152,8 @@ func (j *Join) callback(msg middleware.Message, ack func(), nack func()) {
 		nack()
 		return
 	}
-	for _, w := range out.words {
-		j.gatewayBatcher.Add(w.header, w.word)
+	for _, res := range out.results {
+		j.gatewayBatcher.Add(res.Header.GatewayID, res)
 	}
 	if out.eof != nil {
 		// las palabras que quedaron en los batches tienen que llegar al gateway antes que el EOF
@@ -200,7 +193,9 @@ func (j *Join) apply(data []byte) (output, error) {
 		}
 		var out output
 		for _, group := range groups {
-			out.words = append(out.words, j.handleLangWords(group)...)
+			if words := j.handleLangWords(group); len(words) > 0 {
+				out.results = append(out.results, inner.ClientQ3Result{Header: group.Header, Result: inner.Q3Result{Words: words}})
+			}
 		}
 		return out, nil
 	case inner.OpEndOfRecords:
@@ -225,7 +220,7 @@ func (j *Join) apply(data []byte) (output, error) {
 }
 
 // handleLangWords anota el idioma de cada palabra y devuelve las que ya aparecieron en ingles y en frances
-func (j *Join) handleLangWords(group inner.LangWordGroup) []q3Word {
+func (j *Join) handleLangWords(group inner.LangWordGroup) []string {
 	header := group.Header
 	if group.Lang != "en" && group.Lang != "fr" {
 		return nil
@@ -240,7 +235,7 @@ func (j *Join) handleLangWords(group inner.LangWordGroup) []q3Word {
 		return nil
 	}
 
-	var ready []q3Word
+	var ready []string
 	for _, word := range group.Words {
 		seen := state.words[word]
 		if group.Lang == "en" {
@@ -250,7 +245,7 @@ func (j *Join) handleLangWords(group inner.LangWordGroup) []q3Word {
 		}
 		if seen.en && seen.fr && !seen.sent {
 			seen.sent = true
-			ready = append(ready, q3Word{header: header, word: word})
+			ready = append(ready, word)
 		}
 		state.words[word] = seen
 	}
@@ -258,8 +253,8 @@ func (j *Join) handleLangWords(group inner.LangWordGroup) []q3Word {
 	return ready
 }
 
-func (j *Join) publishQ3Result(header inner.Header, words []string) error {
-	return j.send(header.GatewayID, inner.EncodeQ3Result(header, inner.Q3Result{Words: words}, j.joinID))
+func (j *Join) publishQ3Results(gatewayID string, results []inner.ClientQ3Result) error {
+	return j.send(gatewayID, inner.EncodeQ3Results(results, j.joinID))
 }
 
 // handleEndOfRecords devuelve true si con este EOF se completo el cliente
