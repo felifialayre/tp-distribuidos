@@ -42,21 +42,6 @@ func (r *rabbitMQChannel) publish(exchange string, routingKey string, body strin
 	return r.toMiddlewareError(err)
 }
 
-//En pika BlockingConnection no es thread-safe. Lo que haciamos channel.start_consuming() es un loop
-//escondido adentro de la librería, se bloquea y llama al callback por cada mensaje.
-//Y para cortarlo, se llamaba a stop_consuming() desde el callback o desde el handler de sigterm
-//( que se corre mid ejecucion).
-
-// En amqp091 es seguro llamar a diferentes metodos del canal desde distintas goroutines(threads).
-//channel.Consume(...) no se bloquea ni llama a nada. Sino que te e devuelve un channel de Go
-// (<-chan amqp.Delivery), que es como una cola en memoria por donde la librería
-//te va dejando los mensajes. El loop lo escribís vos:
-//for ... range sobre un channel significa: “dame el próximo mensaje, y si no hay, esperá”.
-//El loop termina solo cuando el channel se cierra, y la librería lo cierra en dos casos:
-//Cuando cancelás el consumidor (channel.Cancel(...)), o sea en stopConsuming.
-//Cuando se cae el canal o la conexión.
-//tambien puede cortar si hubo un panic en la funcion de callback
-
 // consumerTag cumple dos funciones:
 //  1. Es el nombre con el que se registra el consumidor en RabbitMQ (Consume).
 //     Hace falta para darlo de baja después (Cancel), porque un canal puede
@@ -72,6 +57,9 @@ func (r *rabbitMQChannel) publish(exchange string, routingKey string, body strin
 //     	En los dos casos la deja en "" para poder volver a consumir.
 // Lo protege el mutex porque lo tocan las dos goroutines. (start y stop)
 
+// startConsuming recorre el channel de deliveries que devuelve Consume y llama al callback por cada
+// mensaje. El loop termina cuando la libreria cierra ese channel: al cancelar el consumidor
+// (stopConsuming), si se cae el canal o la conexion, o si el callback entra en panic.
 func (r *rabbitMQChannel) startConsuming(queueName string, callbackFunc func(msg Message, ack func(), nack func())) error {
 	r.mutex.Lock()
 	if r.consumerTag != "" {

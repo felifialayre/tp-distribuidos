@@ -38,8 +38,8 @@ type AboveAverageConfig struct {
 }
 
 type clientState struct {
-	articles  []inner.Q5Article // por ahora en memoria
-	average   *inner.Average    // nil hasta que llega del join average
+	articles  []inner.Q5Article
+	average   *inner.Average // nil hasta que llega del join average
 	stopwords *barrier.Barrier
 	processed *dedup.Set // los articulos ya guardados.
 }
