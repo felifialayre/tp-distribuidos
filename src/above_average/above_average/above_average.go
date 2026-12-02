@@ -62,14 +62,8 @@ type output struct {
 }
 
 func NewAboveAverageFilter(config Config) (*AboveAverageFilter, error) {
-	if config.StopwordsAmount < 1 {
-		return nil, errors.New("above average filter needs STOPWORDS_AMOUNT")
-	}
-	if config.OutputGatewayExchange == "" {
-		return nil, errors.New("above average filter needs OUTPUT_GATEWAY_EXCHANGE")
-	}
-	if config.WalPath == "" {
-		return nil, errors.New("above average filter needs WAL_PATH")
+	if err := validateConfig(config); err != nil {
+		return nil, err
 	}
 	f := &AboveAverageFilter{
 		aboveAverageID:        config.AboveAverageID,
@@ -94,6 +88,19 @@ func NewAboveAverageFilter(config Config) (*AboveAverageFilter, error) {
 	}
 	f.mom = mom
 	return f, nil
+}
+
+func validateConfig(config Config) error {
+	if config.StopwordsAmount < 1 {
+		return errors.New("above average filter needs STOPWORDS_AMOUNT")
+	}
+	if config.OutputGatewayExchange == "" {
+		return errors.New("above average filter needs OUTPUT_GATEWAY_EXCHANGE")
+	}
+	if config.WalPath == "" {
+		return errors.New("above average filter needs WAL_PATH")
+	}
+	return nil
 }
 
 func (f *AboveAverageFilter) setUpRabbitCommunication(config Config) (middleware.MultiRabbitMiddleware, error) {

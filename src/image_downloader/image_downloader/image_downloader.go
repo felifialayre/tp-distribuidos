@@ -99,17 +99,8 @@ type ImageDownloader struct {
 }
 
 func NewImageDownloader(config Config) (*ImageDownloader, error) {
-	if config.FilterAmount < 1 {
-		return nil, errors.New("image downloader needs FILTER_AMOUNT")
-	}
-	if config.OutputGatewayExchange == "" {
-		return nil, errors.New("image downloader needs OUTPUT_GATEWAY_EXCHANGE")
-	}
-	if config.Workers < 1 {
-		return nil, errors.New("image downloader needs IDOWNLOADER_WORKERS >= 1")
-	}
-	if config.WalPath == "" {
-		return nil, errors.New("image downloader needs WAL_PATH")
+	if err := validateConfig(config); err != nil {
+		return nil, err
 	}
 	downloader := &ImageDownloader{
 		fetcher:               NewFetcher(config.UserAgent, time.Duration(config.HTTPTimeoutSeconds)*time.Second, config.MaxRetries, config.MaxDownloadMbps),
@@ -137,6 +128,22 @@ func NewImageDownloader(config Config) (*ImageDownloader, error) {
 	}
 	downloader.mom = mom
 	return downloader, nil
+}
+
+func validateConfig(config Config) error {
+	if config.FilterAmount < 1 {
+		return errors.New("image downloader needs FILTER_AMOUNT")
+	}
+	if config.OutputGatewayExchange == "" {
+		return errors.New("image downloader needs OUTPUT_GATEWAY_EXCHANGE")
+	}
+	if config.Workers < 1 {
+		return errors.New("image downloader needs IDOWNLOADER_WORKERS >= 1")
+	}
+	if config.WalPath == "" {
+		return errors.New("image downloader needs WAL_PATH")
+	}
+	return nil
 }
 
 func (downloader *ImageDownloader) setUpRabbitCommunication(config Config) (middleware.MultiRabbitMiddleware, error) {

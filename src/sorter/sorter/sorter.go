@@ -57,14 +57,8 @@ type output struct {
 }
 
 func NewSorter(config Config) (*Sorter, error) {
-	if config.ReducerAmount < 1 {
-		return nil, errors.New("sorter needs REDUCER_AMOUNT")
-	}
-	if config.OutputGatewayExchange == "" {
-		return nil, errors.New("sorter needs OUTPUT_GATEWAY_EXCHANGE")
-	}
-	if config.WalPath == "" {
-		return nil, errors.New("sorter needs WAL_PATH")
+	if err := validateConfig(config); err != nil {
+		return nil, err
 	}
 	s := &Sorter{
 		sorterID:      config.SorterID,
@@ -89,6 +83,19 @@ func NewSorter(config Config) (*Sorter, error) {
 	}
 	s.mom = mom
 	return s, nil
+}
+
+func validateConfig(config Config) error {
+	if config.ReducerAmount < 1 {
+		return errors.New("sorter needs REDUCER_AMOUNT")
+	}
+	if config.OutputGatewayExchange == "" {
+		return errors.New("sorter needs OUTPUT_GATEWAY_EXCHANGE")
+	}
+	if config.WalPath == "" {
+		return errors.New("sorter needs WAL_PATH")
+	}
+	return nil
 }
 
 func (s *Sorter) setUpRabbitCommunication(config Config) (middleware.MultiRabbitMiddleware, error) {

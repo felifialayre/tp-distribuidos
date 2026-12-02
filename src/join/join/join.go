@@ -68,17 +68,8 @@ type Join struct {
 }
 
 func NewJoin(config Config) (*Join, error) {
-	if config.StopwordsAmount < 1 {
-		return nil, errors.New("join needs STOPWORDS_AMOUNT")
-	}
-	if config.OutputGatewayExchange == "" {
-		return nil, errors.New("join needs OUTPUT_GATEWAY_EXCHANGE")
-	}
-	if config.BatchBytes < 1 {
-		return nil, errors.New("join needs BATCH_BYTES")
-	}
-	if config.WalPath == "" {
-		return nil, errors.New("join needs WAL_PATH")
+	if err := validateConfig(config); err != nil {
+		return nil, err
 	}
 	j := &Join{
 		joinID:                config.JoinID,
@@ -105,6 +96,22 @@ func NewJoin(config Config) (*Join, error) {
 	j.gatewayBatcher = batch.NewBatcher(config.BatchBytes, inner.ClientQ3ResultSize, j.publishQ3Results)
 	j.batches = batch.NewMultiBatcher(middleware.DefaultPrefetch, wal, j.gatewayBatcher)
 	return j, nil
+}
+
+func validateConfig(config Config) error {
+	if config.StopwordsAmount < 1 {
+		return errors.New("join needs STOPWORDS_AMOUNT")
+	}
+	if config.OutputGatewayExchange == "" {
+		return errors.New("join needs OUTPUT_GATEWAY_EXCHANGE")
+	}
+	if config.BatchBytes < 1 {
+		return errors.New("join needs BATCH_BYTES")
+	}
+	if config.WalPath == "" {
+		return errors.New("join needs WAL_PATH")
+	}
+	return nil
 }
 
 func (j *Join) setUpRabbitCommunication(config Config) (middleware.MultiRabbitMiddleware, error) {
