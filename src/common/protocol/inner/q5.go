@@ -5,26 +5,16 @@ import (
 	"io"
 )
 
-// Q5Article es un articulo de 2021 en adelante con su cantidad de palabras
-// stopwords -> above average filter, y above average filter -> gateway (Q5Result)
 type Q5Article struct {
 	URL   string
 	Count uint32
 }
 
-// ClientQ5Article es un Q5Article con su header, para mandar en batch articulos de varios clientes
-// stopwords -> above average filter
 type ClientQ5Article struct {
 	Header  Header
 	Article Q5Article
 }
 
-// EncodeQ5Articles arma un solo mensaje con articulos de varios clientes (todos van al mismo above average).
-// Formato:
-//
-//	uint8 opcode
-//	uint32 cantidad de articulos
-//	por articulo: ClientID, GatewayID, uint64 Seq, URL, uint32 Count
 func EncodeQ5Articles(batch []ClientQ5Article) []byte {
 	msg := append(make([]byte, 0, 5), byte(OpQ5Articles))
 	msg = appendUint32(msg, uint32(len(batch)))
