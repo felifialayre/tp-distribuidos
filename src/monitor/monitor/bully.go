@@ -127,9 +127,25 @@ func (b *Bully) election() {
 			b.send(p, msgElection)
 		}
 
-		// nadie mayor contesto: el lider soy yo
-		if len(higher) == 0 || !b.waitFor(b.answers, b.config.ElectionTimeout) {
+		if len(higher) == 0 {
 			b.becomeLeader()
+			return
+		}
+		select {
+		case <-b.answers:
+			// alguien mayor esta vivo, sigue abajo esperando que se anuncie
+		case <-b.coordinators:
+			return // mientras esperaba se anuncio uno mayor: ya hay lider
+		case <-b.done:
+			return
+		case <-time.After(b.config.ElectionTimeout):
+			// nadie mayor contesto: el lider soy yo. Salvo que ya se haya anunciado uno mayor y este vivo:
+			// si dos monitors arrancan a la vez el ELECTION puede llegar antes de que el otro escuche y
+			// perderse (es UDP), pero su COORDINATOR si llega. Sin esto este se proclamaria igual.
+			// Se hace el ping porque si la eleccion arranco porque se cayo el lider, el anotado es el viejo
+			if !b.higherLeaderAlive() {
+				b.becomeLeader()
+			}
 			return
 		}
 		// alguien mayor esta vivo y va a anunciarse. Si no lo hace, se reintenta
@@ -197,6 +213,15 @@ func (b *Bully) listen() {
 			}
 		}
 	}
+}
+
+// higherLeaderAlive dice si el lider anotado tiene id mayor y responde al healthcheck
+func (b *Bully) higherLeaderAlive() bool {
+	leader, ok := b.currentLeader()
+	if !ok || leader <= b.config.ID {
+		return false
+	}
+	return healthcheck.Ping(b.hostOf(leader), b.config.Timeout) == nil
 }
 
 func (b *Bully) currentLeader() (int, bool) {
