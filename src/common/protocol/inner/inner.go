@@ -12,9 +12,9 @@ type Opcode uint8
 const (
 	OpRecord Opcode = iota + 1
 	OpEndOfRecords
-	OpQ1Result
+	OpQ1Results
 	OpEndOfResults
-	OpAbstract
+	OpAbstracts
 	OpBiography
 	OpLangWordGroups
 	OpQ3Result
@@ -87,6 +87,45 @@ func readHeader(r *bytes.Reader, expected Opcode) (Header, error) {
 		return Header{}, err
 	}
 	return Header{ClientID: clientID, GatewayID: gatewayID, Seq: seq}, nil
+}
+
+// en los mensajes en batch cada item lleva su header, sin el opcode (va uno solo al principio)
+
+func itemHeaderSize(h Header) int {
+	return 2*4 + len(h.ClientID) + len(h.GatewayID) + 8
+}
+
+func appendItemHeader(buf []byte, h Header) []byte {
+	buf = appendString(buf, h.ClientID)
+	buf = appendString(buf, h.GatewayID)
+	return appendUint64(buf, h.Seq)
+}
+
+func readItemHeader(r *bytes.Reader) (Header, error) {
+	var h Header
+	var err error
+	if h.ClientID, err = readString(r); err != nil {
+		return Header{}, err
+	}
+	if h.GatewayID, err = readString(r); err != nil {
+		return Header{}, err
+	}
+	if h.Seq, err = readUint64(r); err != nil {
+		return Header{}, err
+	}
+	return h, nil
+}
+
+// readBatchStart lee el opcode, verifica que sea el esperado y devuelve la cantidad de items
+func readBatchStart(r *bytes.Reader, expected Opcode) (uint32, error) {
+	op, err := r.ReadByte()
+	if err != nil {
+		return 0, io.ErrUnexpectedEOF
+	}
+	if Opcode(op) != expected {
+		return 0, ErrUnexpectedOpcode
+	}
+	return readUint32(r)
 }
 
 // Lo usan todos los nodos para propagar el fin hacia adelante

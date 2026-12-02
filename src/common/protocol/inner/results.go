@@ -25,32 +25,62 @@ type Q1Result struct {
 	DateModified string
 }
 
-func EncodeQ1Result(h Header, res Q1Result) []byte {
-	size := headerSize(h) + 2*4 + len(res.URL) + len(res.DateModified)
-	msg := appendHeader(make([]byte, 0, size), OpQ1Result, h)
-	msg = appendString(msg, res.URL)
-	return appendString(msg, res.DateModified)
+// Van en batch, cada uno con su header porque en un mensaje hay de varios clientes (del mismo gateway)
+type ClientQ1Result struct {
+	Header Header
+	Result Q1Result
 }
 
-func DecodeQ1Result(data []byte) (Header, Q1Result, error) {
+// EncodeQ1Results arma un solo mensaje con varios resultados de Q1 (todos van al mismo gateway).
+// Formato:
+//
+//	uint8 opcode
+//	uint32 cantidad de resultados
+//	por resultado: ClientID, GatewayID, uint64 Seq, URL, DateModified
+func EncodeQ1Results(batch []ClientQ1Result) []byte {
+	msg := append(make([]byte, 0, 5), byte(OpQ1Results))
+	msg = appendUint32(msg, uint32(len(batch)))
+	for _, res := range batch {
+		msg = appendItemHeader(msg, res.Header)
+		msg = appendString(msg, res.Result.URL)
+		msg = appendString(msg, res.Result.DateModified)
+	}
+	return msg
+}
+
+// ClientQ1ResultSize es lo que ocupa un resultado encodeado, sirve para cortar los batches por tamano
+func ClientQ1ResultSize(res ClientQ1Result) int {
+	return itemHeaderSize(res.Header) + 2*4 + len(res.Result.URL) + len(res.Result.DateModified)
+}
+
+func DecodeQ1Results(data []byte) ([]ClientQ1Result, error) {
 	r := bytes.NewReader(data)
 
-	h, err := readHeader(r, OpQ1Result)
+	n, err := readBatchStart(r, OpQ1Results)
 	if err != nil {
-		return Header{}, Q1Result{}, err
+		return nil, err
 	}
-	url, err := readString(r)
-	if err != nil {
-		return Header{}, Q1Result{}, err
+	if int64(n)*24 > int64(r.Len()) { // cada resultado ocupa al menos 4 largos de 4 bytes y el Seq
+		return nil, io.ErrUnexpectedEOF
 	}
-	date, err := readString(r)
-	if err != nil {
-		return Header{}, Q1Result{}, err
+	batch := make([]ClientQ1Result, 0, n)
+	for range n {
+		var res ClientQ1Result
+		if res.Header, err = readItemHeader(r); err != nil {
+			return nil, err
+		}
+		if res.Result.URL, err = readString(r); err != nil {
+			return nil, err
+		}
+		if res.Result.DateModified, err = readString(r); err != nil {
+			return nil, err
+		}
+		batch = append(batch, res)
 	}
 	if r.Len() != 0 {
-		return Header{}, Q1Result{}, io.ErrShortBuffer
+		return nil, io.ErrShortBuffer
 	}
-	return h, Q1Result{URL: url, DateModified: date}, nil
+	return batch, nil
 }
 
 // Q2Result es una biografia con su imagen ya descargada (puede venir vacia si el

@@ -208,14 +208,17 @@ func (s *StopwordsFilter) callback(msg middleware.Message, ack func(), nack func
 
 	var entry []byte
 	switch op {
-	case inner.OpAbstract:
-		header, abstract, err := inner.DecodeAbstract(data)
+	case inner.OpAbstracts:
+		abstracts, err := inner.DecodeAbstracts(data)
 		if err != nil {
 			slog.Error("Handling message", "err", err)
 			nack()
 			return
 		}
-		s.handleAbstract(header, abstract)
+		// viene un batch de abstracts, pueden ser de distintos clientes
+		for _, a := range abstracts {
+			s.handleAbstract(a.Header, a.Abstract)
+		}
 	case inner.OpEndOfRecords, inner.OpClientDisconnect:
 		// el apply dice si el cliente cerro con este mensaje, y el opcode que hay que reenviar
 		closedClient, err := s.apply(data)

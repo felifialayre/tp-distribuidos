@@ -24,6 +24,7 @@ func loadConfig() (filter.FilterConfig, error) {
 		Q2Prefix:                  env.String("IDOWNLOADER_PREFIX"),
 		Q2Amount:                  env.Int("IDOWNLOADER_AMOUNT"),
 		OutputGatewayExchange:     env.String("OUTPUT_GATEWAY_EXCHANGE"),
+		BatchBytes:                env.Int("BATCH_BYTES"),
 		MomHost:                   env.String("MOM_HOST"),
 		MomPort:                   env.Int("MOM_PORT"),
 	}

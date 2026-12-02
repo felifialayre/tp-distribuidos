@@ -19,29 +19,64 @@ func (a *Abstract) fields() []*string {
 	return []*string{&a.URL, &a.Lang, &a.DateModified, &a.Text}
 }
 
-func EncodeAbstract(h Header, abs Abstract) []byte {
-	msg := appendHeader(make([]byte, 0, headerSize(h)), OpAbstract, h)
-	for _, field := range abs.fields() {
-		msg = appendString(msg, *field)
+// Van en batch, cada uno con su header porque en un mensaje hay de varios clientes
+type ClientAbstract struct {
+	Header   Header
+	Abstract Abstract
+}
+
+// EncodeAbstracts arma un solo mensaje con varios abstracts (todos van a la misma replica de stopwords).
+// Formato:
+//
+//	uint8 opcode
+//	uint32 cantidad de abstracts
+//	por abstract: ClientID, GatewayID, uint64 Seq, URL, Lang, DateModified, Text
+func EncodeAbstracts(batch []ClientAbstract) []byte {
+	msg := append(make([]byte, 0, 5), byte(OpAbstracts))
+	msg = appendUint32(msg, uint32(len(batch)))
+	for _, a := range batch {
+		msg = appendItemHeader(msg, a.Header)
+		for _, field := range a.Abstract.fields() {
+			msg = appendString(msg, *field)
+		}
 	}
 	return msg
 }
 
-func DecodeAbstract(data []byte) (Header, Abstract, error) {
+// ClientAbstractSize es lo que ocupa un abstract encodeado, sirve para cortar los batches por tamano
+func ClientAbstractSize(a ClientAbstract) int {
+	size := itemHeaderSize(a.Header)
+	for _, field := range a.Abstract.fields() {
+		size += 4 + len(*field)
+	}
+	return size
+}
+
+func DecodeAbstracts(data []byte) ([]ClientAbstract, error) {
 	r := bytes.NewReader(data)
 
-	h, err := readHeader(r, OpAbstract)
+	n, err := readBatchStart(r, OpAbstracts)
 	if err != nil {
-		return Header{}, Abstract{}, err
+		return nil, err
 	}
-	var abs Abstract
-	for _, field := range abs.fields() {
-		if *field, err = readString(r); err != nil {
-			return Header{}, Abstract{}, err
+	if int64(n)*36 > int64(r.Len()) { // cada abstract ocupa al menos 6 largos de 4 bytes y el Seq
+		return nil, io.ErrUnexpectedEOF
+	}
+	batch := make([]ClientAbstract, 0, n)
+	for range n {
+		var a ClientAbstract
+		if a.Header, err = readItemHeader(r); err != nil {
+			return nil, err
 		}
+		for _, field := range a.Abstract.fields() {
+			if *field, err = readString(r); err != nil {
+				return nil, err
+			}
+		}
+		batch = append(batch, a)
 	}
 	if r.Len() != 0 {
-		return Header{}, Abstract{}, io.ErrShortBuffer
+		return nil, io.ErrShortBuffer
 	}
-	return h, abs, nil
+	return batch, nil
 }

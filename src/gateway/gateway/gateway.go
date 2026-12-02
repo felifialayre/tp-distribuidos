@@ -234,14 +234,17 @@ func (g *Gateway) dispatchResult(data []byte) error {
 	}
 
 	switch op {
-	case inner.OpQ1Result:
-		header, result, err := inner.DecodeQ1Result(data)
+	case inner.OpQ1Results:
+		results, err := inner.DecodeQ1Results(data)
 		if err != nil {
 			return err
 		}
-		g.sendToClient(header.ClientID, func(client *clientHandler) error {
-			return client.sendQ1Result(header.Seq, result.URL, result.DateModified)
-		})
+		// viene un batch de resultados, pueden ser de distintos clientes
+		for _, res := range results {
+			g.sendToClient(res.Header.ClientID, func(client *clientHandler) error {
+				return client.sendQ1Result(res.Header.Seq, res.Result.URL, res.Result.DateModified)
+			})
+		}
 		return nil
 	case inner.OpQ2Result:
 		header, result, err := inner.DecodeQ2Result(data)

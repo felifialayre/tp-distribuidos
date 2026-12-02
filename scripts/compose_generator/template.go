@@ -57,6 +57,7 @@ services:
       OUTPUT_IDOWNLOADER_EXCHANGE: image_downloader
       IDOWNLOADER_PREFIX: image_downloader
       IDOWNLOADER_AMOUNT: "{{$.ImageDownloader}}"
+      BATCH_BYTES: "524288"
       MOM_HOST: rabbitmq
       MOM_PORT: "5672"
       OUTPUT_GATEWAY_EXCHANGE: results
