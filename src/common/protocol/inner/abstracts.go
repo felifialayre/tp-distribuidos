@@ -59,7 +59,7 @@ func DecodeAbstracts(data []byte) ([]ClientAbstract, error) {
 	if err != nil {
 		return nil, err
 	}
-	if int64(n)*36 > int64(r.Len()) { // cada abstract ocupa al menos 6 largos de 4 bytes y el Seq
+	if int64(n)*32 > int64(r.Len()) { // cada abstract ocupa al menos 6 largos de 4 bytes y el Seq
 		return nil, io.ErrUnexpectedEOF
 	}
 	batch := make([]ClientAbstract, 0, n)
