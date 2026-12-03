@@ -11,6 +11,7 @@ import (
 	"tp-distribuidos/common/closed"
 	"tp-distribuidos/common/codec"
 	"tp-distribuidos/common/dedup"
+	"tp-distribuidos/common/logmsg"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/parquetrow"
 	"tp-distribuidos/common/persistence"
@@ -174,7 +175,7 @@ func (a *Accumulator) callback(msg middleware.Message, ack func(), nack func()) 
 	data := []byte(msg.Body)
 	outputs, err := a.apply(data)
 	if err != nil {
-		slog.Error("Handling message", "err", err)
+		slog.Error(logmsg.HandlingMessage, "err", err)
 		nack()
 		return
 	}
@@ -239,7 +240,7 @@ func (a *Accumulator) apply(data []byte) ([]output, error) {
 // las palabras de un abstract ya vienen sin repetidos, asi que cada una suma un abstract
 func (a *Accumulator) handleWords(words inner.Words) {
 	if a.closed.Has(words.Header.ClientID) {
-		slog.Warn("Discarded, client already closed", "client", words.Header.ClientID, "type", "words", "words", len(words.Words))
+		slog.Warn(logmsg.DiscardedClientClosed, "client", words.Header.ClientID, "type", "words", "words", len(words.Words))
 		return // el cliente ya cerro, palabras repetidas de un stopwords que se cayo y volvio
 	}
 	state := a.client(words.Header.ClientID)
@@ -293,7 +294,7 @@ func (a *Accumulator) handleClientDisconnect(header inner.Header) []output {
 	if hadState {
 		words = len(state.counts)
 	}
-	slog.Info("Client disconnected, deleting its state", "client", header.ClientID, "had_state", hadState, "words", words)
+	slog.Info(logmsg.ClientDisconnected, "client", header.ClientID, "had_state", hadState, "words", words)
 	delete(a.clients, header.ClientID)
 	a.closed.Add(header.ClientID)
 

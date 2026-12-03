@@ -9,6 +9,7 @@ import (
 	"tp-distribuidos/common/closed"
 	"tp-distribuidos/common/codec"
 	"tp-distribuidos/common/dedup"
+	"tp-distribuidos/common/logmsg"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/persistence"
 	"tp-distribuidos/common/protocol/inner"
@@ -139,7 +140,7 @@ func (s *Sorter) callback(msg middleware.Message, ack func(), nack func()) {
 	data := []byte(msg.Body)
 	outputs, err := s.apply(data)
 	if err != nil {
-		slog.Error("Handling message", "err", err)
+		slog.Error(logmsg.HandlingMessage, "err", err)
 		nack()
 		return
 	}
@@ -202,7 +203,7 @@ func (s *Sorter) apply(data []byte) ([]output, error) {
 
 func (s *Sorter) handleWordCounts(header inner.Header, counts []inner.WordCount, sender int) {
 	if s.closed.Has(header.ClientID) {
-		slog.Warn("Discarded, client already closed", "client", header.ClientID, "type", "wordCounts", "counts", len(counts))
+		slog.Warn(logmsg.DiscardedClientClosed, "client", header.ClientID, "type", "wordCounts", "counts", len(counts))
 		return // el cliente ya cerro, top repetido de un reducer que se cayo y volvio
 	}
 	state := s.client(header.ClientID)
@@ -246,7 +247,7 @@ func (s *Sorter) handleClientDisconnect(header inner.Header) {
 		return // el cliente ya cerro, disconnect repetido o tardio
 	}
 	_, hadState := s.clients[header.ClientID]
-	slog.Info("Client disconnected, deleting its state", "client", header.ClientID, "had_state", hadState)
+	slog.Info(logmsg.ClientDisconnected, "client", header.ClientID, "had_state", hadState)
 	delete(s.clients, header.ClientID)
 	s.closed.Add(header.ClientID)
 }

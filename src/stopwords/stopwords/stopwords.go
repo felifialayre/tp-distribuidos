@@ -11,6 +11,7 @@ import (
 	"tp-distribuidos/common/closed"
 	"tp-distribuidos/common/codec"
 	"tp-distribuidos/common/dedup"
+	"tp-distribuidos/common/logmsg"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/parquetrow"
 	"tp-distribuidos/common/persistence"
@@ -197,7 +198,7 @@ func (s *StopwordsFilter) callback(msg middleware.Message, ack func(), nack func
 	data := []byte(msg.Body)
 	op, err := inner.ReadOpcode(data)
 	if err != nil {
-		slog.Error("Handling message", "err", err)
+		slog.Error(logmsg.HandlingMessage, "err", err)
 		nack()
 		return
 	}
@@ -207,7 +208,7 @@ func (s *StopwordsFilter) callback(msg middleware.Message, ack func(), nack func
 	case inner.OpAbstracts:
 		abstracts, err := inner.DecodeAbstracts(data)
 		if err != nil {
-			slog.Error("Handling message", "err", err)
+			slog.Error(logmsg.HandlingMessage, "err", err)
 			nack()
 			return
 		}
@@ -219,7 +220,7 @@ func (s *StopwordsFilter) callback(msg middleware.Message, ack func(), nack func
 		// el apply dice si el cliente cerro con este mensaje, y el opcode que hay que reenviar
 		closedClient, err := s.apply(data)
 		if err != nil {
-			slog.Error("Handling message", "err", err)
+			slog.Error(logmsg.HandlingMessage, "err", err)
 			nack()
 			return
 		}
@@ -231,7 +232,7 @@ func (s *StopwordsFilter) callback(msg middleware.Message, ack func(), nack func
 		}
 		entry = data
 	default:
-		slog.Error("Handling message", "err", inner.ErrUnexpectedOpcode)
+		slog.Error(logmsg.HandlingMessage, "err", inner.ErrUnexpectedOpcode)
 		nack()
 		return
 	}
@@ -301,7 +302,7 @@ func (s *StopwordsFilter) handleClientDisconnect(header inner.Header) bool {
 		return false // el cliente ya cerro, disconnect repetido o tardio
 	}
 	_, hadState := s.filterBarriers[header.ClientID]
-	slog.Info("Client disconnected, deleting its state", "client", header.ClientID, "had_state", hadState)
+	slog.Info(logmsg.ClientDisconnected, "client", header.ClientID, "had_state", hadState)
 	s.forget(header.ClientID)
 	return true
 }
@@ -315,7 +316,7 @@ func (s *StopwordsFilter) forget(clientID string) {
 
 func (s *StopwordsFilter) handleAbstract(header inner.Header, abstract inner.Abstract) {
 	if s.closed.Has(header.ClientID) {
-		slog.Warn("Discarded, client already closed", "client", header.ClientID, "type", "abstract", "url", abstract.URL)
+		slog.Warn(logmsg.DiscardedClientClosed, "client", header.ClientID, "type", "abstract", "url", abstract.URL)
 		return // el cliente ya cerro, abstract repetido de un filter que se cayo y volvio
 	}
 	processed := s.abstractsProcessed(header.ClientID)

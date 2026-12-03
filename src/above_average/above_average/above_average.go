@@ -9,6 +9,7 @@ import (
 	"tp-distribuidos/common/closed"
 	"tp-distribuidos/common/codec"
 	"tp-distribuidos/common/dedup"
+	"tp-distribuidos/common/logmsg"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/persistence"
 	"tp-distribuidos/common/protocol/inner"
@@ -148,7 +149,7 @@ func (f *AboveAverageFilter) callback(msg middleware.Message, ack func(), nack f
 	data := []byte(msg.Body)
 	outputs, err := f.apply(data)
 	if err != nil {
-		slog.Error("Handling message", "err", err)
+		slog.Error(logmsg.HandlingMessage, "err", err)
 		nack()
 		return
 	}
@@ -192,7 +193,7 @@ func (f *AboveAverageFilter) apply(data []byte) ([]output, error) {
 		// viene un batch de articulos, pueden ser de distintos clientes
 		for _, a := range batch {
 			if f.closed.Has(a.Header.ClientID) {
-				slog.Warn("Discarded, client already closed", "client", a.Header.ClientID, "type", "q5Article", "url", a.Article.URL)
+				slog.Warn(logmsg.DiscardedClientClosed, "client", a.Header.ClientID, "type", "q5Article", "url", a.Article.URL)
 				continue // el cliente ya cerro, mensaje repetido/diferido
 			}
 			state := f.client(a.Header.ClientID)
@@ -275,7 +276,7 @@ func (f *AboveAverageFilter) handleClientDisconnect(header inner.Header) {
 		return // el cliente ya cerro, disconnect repetido o tardio
 	}
 	_, hadState := f.clients[header.ClientID]
-	slog.Info("Client disconnected, deleting its state", "client", header.ClientID, "had_state", hadState)
+	slog.Info(logmsg.ClientDisconnected, "client", header.ClientID, "had_state", hadState)
 	delete(f.clients, header.ClientID)
 	f.closed.Add(header.ClientID)
 }

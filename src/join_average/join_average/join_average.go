@@ -9,6 +9,7 @@ import (
 	"tp-distribuidos/common/barrier"
 	"tp-distribuidos/common/closed"
 	"tp-distribuidos/common/codec"
+	"tp-distribuidos/common/logmsg"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/persistence"
 	"tp-distribuidos/common/protocol/inner"
@@ -144,7 +145,7 @@ func (j *JoinAverage) callback(msg middleware.Message, ack func(), nack func()) 
 	data := []byte(msg.Body)
 	body, err := j.apply(data)
 	if err != nil {
-		slog.Error("Handling message", "err", err)
+		slog.Error(logmsg.HandlingMessage, "err", err)
 		nack()
 		return
 	}
@@ -241,7 +242,7 @@ func (j *JoinAverage) handleClientDisconnect(header inner.Header) {
 		return // el cliente ya cerro, disconnect repetido o tardio
 	}
 	_, hadState := j.clients[header.ClientID]
-	slog.Info("Client disconnected, deleting its state", "client", header.ClientID, "had_state", hadState)
+	slog.Info(logmsg.ClientDisconnected, "client", header.ClientID, "had_state", hadState)
 	delete(j.clients, header.ClientID)
 	j.closed.Add(header.ClientID)
 }
