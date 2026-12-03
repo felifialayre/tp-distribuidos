@@ -13,7 +13,7 @@ import (
 )
 
 // tamano a partir del cual el gateway manda un batch de resultados al cliente
-const _DEFAULT_RESULT_BATCH_SIZE = units.MiB
+const defaultResultBatchSize = units.MiB
 
 func loadConfig() (gateway.GatewayConfig, error) {
 	var env envconfig.Reader
@@ -27,7 +27,7 @@ func loadConfig() (gateway.GatewayConfig, error) {
 		AboveAverageAmount: env.Int("ABOVE_AVERAGE_AMOUNT"),
 		IDownloaderAmount:  env.Int("IDOWNLOADER_AMOUNT"),
 		SorterAmount:       env.Int("SORTER_AMOUNT"),
-		ResultBatchSize:    env.IntOr("RESULT_BATCH_SIZE", _DEFAULT_RESULT_BATCH_SIZE),
+		ResultBatchSize:    env.IntOr("RESULT_BATCH_SIZE", defaultResultBatchSize),
 		RecordBatchBytes:   env.Int("RECORD_BATCH_BYTES"),
 		ResultsExchange:    env.String("INPUT_RESULTS_EXCHANGE"),
 		MomHost:            env.String("MOM_HOST"),

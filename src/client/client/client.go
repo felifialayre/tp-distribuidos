@@ -36,9 +36,9 @@ const (
 )
 
 const (
-	connectionAttempts        = 10
-	connectionAttemptsDelayMs = 500
-	connectionTimeout         = 5 * time.Second
+	connectionAttempts   = 10
+	connectionRetryDelay = 500 * time.Millisecond
+	connectionTimeout    = 5 * time.Second
 )
 
 type ClientConfig struct {
@@ -92,7 +92,7 @@ func connectToServer(addresses []string) (*socket.Socket, error) {
 			slog.Warn("Gateway not reachable", "address", address, "err", err)
 		}
 		slog.Warn("Retrying connection...")
-		time.Sleep(connectionAttemptsDelayMs * time.Millisecond)
+		time.Sleep(connectionRetryDelay)
 	}
 	return nil, err
 }

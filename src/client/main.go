@@ -14,7 +14,7 @@ import (
 	"tp-distribuidos/common/envconfig"
 )
 
-const _DEFAULT_BATCH_SIZE = 100
+const defaultBatchSize = 100
 
 func loadConfig() (client.ClientConfig, error) {
 	var env envconfig.Reader
@@ -22,7 +22,7 @@ func loadConfig() (client.ClientConfig, error) {
 	config := client.ClientConfig{
 		InputDir:  env.String("INPUT_DIR"),
 		OutputDir: env.String("OUTPUT_DIR"),
-		BatchSize: env.IntOr("BATCH_SIZE", _DEFAULT_BATCH_SIZE),
+		BatchSize: env.IntOr("BATCH_SIZE", defaultBatchSize),
 	}
 	if err := env.Err(); err != nil {
 		return config, err
