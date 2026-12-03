@@ -53,6 +53,7 @@ type Bully struct {
 	onFollow func()
 	done     chan struct{}
 
+	roleMutex sync.Mutex
 	mutex     sync.Mutex
 	leader    int
 	hasLeader bool
@@ -170,6 +171,8 @@ func (b *Bully) becomeLeader() {
 }
 
 func (b *Bully) setLeader(id int) {
+	b.roleMutex.Lock()
+	defer b.roleMutex.Unlock()
 	b.mutex.Lock()
 	changed := !b.hasLeader || b.leader != id
 	b.leader, b.hasLeader = id, true

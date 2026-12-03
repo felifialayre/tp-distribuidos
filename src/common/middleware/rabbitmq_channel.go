@@ -13,10 +13,8 @@ import (
 type rabbitMQChannel struct {
 	connection *amqp.Connection
 	channel    *amqp.Channel
-	// consumerTag es "" cuando no se está consumiendo. Lo protege mutex porque
-	// StopConsuming suele llamarse desde otra goroutine (por ejemplo, un SIGTERM).
 	mutex       sync.Mutex
-	consumerTag string
+	consumerTag string // "" cuando no se está consumiendo
 }
 
 // toMiddlewareError traduce un error de amqp al error de middleware que corresponde.
@@ -41,21 +39,6 @@ func (r *rabbitMQChannel) publish(exchange string, routingKey string, body strin
 	})
 	return r.toMiddlewareError(err)
 }
-
-// consumerTag cumple dos funciones:
-//  1. Es el nombre con el que se registra el consumidor en RabbitMQ (Consume).
-//     Hace falta para darlo de baja después (Cancel), porque un canal puede
-//     tener varios consumidores. Uso el nombre de la cola, que es único.
-//  2. ConsumerTag es la bandera de "estoy consumiendo": "" = no, cualquier otra cosa = sí.
-//    	Cuando el loop de startConsuming termina, no sabe por qué: la librería
-// 		cierra deliveries tanto si se canceló el consumidor (stopConsuming) como si
-// 		se cayó el canal o la conexión. Para distinguirlo, se usa consumerTag como nota:
-//   	- stopConsuming la borra (consumerTag = "") ANTES de llamar a Cancel.
-//   	- Al salir del loop, startConsuming la mira:
-//       "" → alguien pasó por stopConsuming: fue a propósito, devuelve nil.
-//       "cola" → nadie la borró: se cayó la conexión, devuelve Disconnected.
-//     	En los dos casos la deja en "" para poder volver a consumir.
-// Lo protege el mutex porque lo tocan las dos goroutines. (start y stop)
 
 // startConsuming recorre el channel de deliveries que devuelve Consume y llama al callback por cada
 // mensaje. El loop termina cuando la libreria cierra ese channel: al cancelar el consumidor
@@ -91,12 +74,9 @@ func (r *rabbitMQChannel) startConsuming(queueName string, callbackFunc func(msg
 			Message{Body: string(delivery.Body)},
 			func() { _ = delivery.Ack(false) },
 			func() { _ = delivery.Nack(false, false) },
-			// requeue false porque si el msj esta corrompido el cliente nunca lo procesa y se manda infinitamente
 		)
 	}
 
-	// deliveries se cierra por stopConsuming (que ya limpió el tag) o porque
-	// se cayó el canal o la conexión.
 	r.mutex.Lock()
 	wasConsuming := r.consumerTag != ""
 	r.consumerTag = ""

@@ -11,8 +11,8 @@ import (
 
 type consumer struct {
 	channel     *amqp.Channel
-	queueName   string // cola a consumir (en exchange, la cola exclusiva)
-	consumerTag string // para Cancel en StopConsuming
+	queueName   string
+	consumerTag string
 	callback    Callback
 }
 
@@ -146,10 +146,7 @@ func (middleware *multiMiddleware) AddOutputQueue(name string) error {
 	return middleware.toMiddlewareError(err)
 }
 
-// AddOutputExchange declara el exchange y, por cada key, la cola del que la consume (con el mismo nombre
-// y parametros que en AddInputExchange) bindeada a esa key. Si se publica antes de que el consumidor
-// arranque y declare su cola, rabbit tira el mensaje por no tener a donde rutearlo y igual lo confirma.
-// Declarar una cola que ya existe con los mismos parametros no hace nada, da igual quien arranca primero
+// AddOutputExchange declara el exchange y, por cada key, la cola del que la consume bindeada a esa key.
 func (middleware *multiMiddleware) AddOutputExchange(name string, kind ExchangeKind, keys []string) error {
 	if middleware.consuming {
 		return ErrMessageMiddlewareConsuming
@@ -169,7 +166,7 @@ func (middleware *multiMiddleware) AddOutputExchange(name string, kind ExchangeK
 	return nil
 }
 
-// queueName es el nombre de la cola de un consumidor de exchange: exchange.keys, se ve asi en la UI de rabbit.
+// queueName es el nombre de la cola de un consumidor de exchange: exchange.keys.
 // La usan el que consume y el que publica, tiene que dar lo mismo en los dos lados
 func queueName(exchange string, keys []string) string {
 	return exchange + "." + strings.Join(keys, ",")
@@ -196,8 +193,6 @@ func (middleware *multiMiddleware) Publish(exchange string, keys []string, msg M
 	if middleware.connection.IsClosed() || middleware.sendChannel.IsClosed() {
 		return ErrMessageMiddlewareDisconnected
 	}
-	// se publica con el mutex y se espera la confirmacion afuera, asi los workers que publican a la vez
-	// no se esperan entre ellos
 	middleware.sendMutex.Lock()
 	var errs error
 	confirms := make([]*amqp.DeferredConfirmation, 0, len(keys))
@@ -220,9 +215,7 @@ func (middleware *multiMiddleware) Publish(exchange string, keys []string, msg M
 	return waitConfirms(confirms)
 }
 
-// waitConfirms espera a que rabbit confirme cada mensaje. Sin esto Publish vuelve con el mensaje en el
-// buffer del socket: si el nodo se cae ahi, ya lo anoto en el wal como procesado y el mensaje se pierde.
-// Recien con la confirmacion la responsabilidad pasa a rabbit
+// waitConfirms espera a que rabbit confirme cada mensaje
 func waitConfirms(confirms []*amqp.DeferredConfirmation) error {
 	for _, confirm := range confirms {
 		if confirm == nil {
@@ -258,7 +251,7 @@ func (middleware *multiMiddleware) StartConsuming() error {
 		return ErrMessageMiddlewareConsuming
 	}
 
-	consumers := middleware.consumers // ya nadie puede appendear
+	consumers := middleware.consumers
 
 	activeConsumers, err := middleware.startConsumers(consumers)
 	if err != nil {
@@ -270,18 +263,17 @@ func (middleware *multiMiddleware) StartConsuming() error {
 
 	inbox := make(chan pendingDelivery)
 	var wg sync.WaitGroup
-	wg.Add(len(activeConsumers)) // voy a esperar a N goroutines
+	wg.Add(len(activeConsumers))
 	for _, anActiveConsumer := range activeConsumers {
 		go func(anActiveConsumer activeConsumer) {
 			defer wg.Done()
-			for delivery := range anActiveConsumer.deliveries { // se cierra con Cancel o caída
+			for delivery := range anActiveConsumer.deliveries {
 				inbox <- pendingDelivery{delivery: delivery, callback: anActiveConsumer.consumer.callback}
 			}
 		}(anActiveConsumer)
 	}
-	go func() { wg.Wait(); close(inbox) }() // cierra merged cuando salieron TODOS
+	go func() { wg.Wait(); close(inbox) }()
 
-	// DISPATCHER ==> este goroutine (bloquea, un callback a la vez)
 	for pending := range inbox {
 		pending.callback(
 			Message{Body: string(pending.delivery.Body)},
@@ -290,7 +282,6 @@ func (middleware *multiMiddleware) StartConsuming() error {
 		)
 	}
 
-	// el loop terminó, a propósito o caída?
 	middleware.mutex.Lock()
 	stopped := middleware.stopped
 	middleware.consuming = false
