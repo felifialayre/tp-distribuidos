@@ -50,8 +50,9 @@ type clientState struct {
 
 // lo que hay que mandar despues de aplicar un mensaje, el apply nunca manda
 type output struct {
-	results []inner.ClientQ3Result // por fila, las palabras que completo: van al batcher
-	eof     *inner.Header          // se completo la barrera: flush y EndOfResults
+	results    []inner.ClientQ3Result // por fila, las palabras que completo: van al batcher
+	eof        *inner.Header          // se completo la barrera: flush y EndOfResults
+	disconnect bool
 }
 
 type Join struct {
@@ -163,6 +164,12 @@ func (j *Join) callback(msg middleware.Message, ack func(), nack func()) {
 	for _, res := range out.results {
 		j.gatewayBatcher.Add(res.Header.GatewayID, res)
 	}
+	if out.disconnect {
+		if err := j.batches.Flush(); err != nil {
+			j.fail(err)
+			return
+		}
+	}
 	if out.eof != nil {
 		// las palabras que quedaron en los batches tienen que llegar al gateway antes que el EOF
 		if err := j.batches.Flush(); err != nil {
@@ -221,7 +228,7 @@ func (j *Join) apply(data []byte) (output, error) {
 			return output{}, err
 		}
 		j.handleClientDisconnect(header)
-		return output{}, nil
+		return output{disconnect: true}, nil
 	default:
 		return output{}, inner.ErrUnexpectedOpcode
 	}

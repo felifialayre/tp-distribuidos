@@ -301,7 +301,9 @@ func (f *Filter) handleEndOfRecords(header inner.Header) error {
 
 func (f *Filter) handleClientDisconnect(header inner.Header) error {
 	slog.Info("Forwarding disconnect", "client", header.ClientID, "filter", f.filterID)
-	// no hace falta flushear antes: si algo del cliente llega despues del disconnect, abajo lo descarta la lapida
+	if err := f.batches.Flush(); err != nil {
+		return err
+	}
 	disconnect := middleware.Message{Body: string(inner.EncodeClientDisconnect(header))}
 
 	// al image downloader (flujo q2)
