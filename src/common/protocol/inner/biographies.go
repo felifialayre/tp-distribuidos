@@ -5,7 +5,7 @@ import (
 	"io"
 )
 
-// filter/splitter -> image downloader
+// filter -> image downloader
 
 type Biography struct {
 	Name     string

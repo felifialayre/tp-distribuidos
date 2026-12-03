@@ -27,7 +27,7 @@ type JoinConfig struct {
 
 	// resultado de Q3, directo al gateway
 	OutputGatewayExchange string
-	BatchBytes            int // tamano de los batches de palabras de Q3 que van al gateway
+	BatchBytes            int
 
 	MomHost string
 	MomPort int
@@ -39,7 +39,7 @@ type JoinConfig struct {
 type languages struct {
 	en   bool
 	fr   bool
-	sent bool // si ya se mando
+	sent bool
 }
 
 type clientState struct {
@@ -57,16 +57,15 @@ type output struct {
 
 type Join struct {
 	mom                   middleware.MultiRabbitMiddleware
-	joinID                int // con el que firma los EndOfResults que emite
+	joinID                int
 	stopwordsAmount       int
 	outputGatewayExchange string
-	// un batch por gateway, con las palabras de filas de varios clientes (cada una con su header)
 	gatewayBatcher *batch.Batcher[string, inner.ClientQ3Result]
-	batches        *batch.MultiBatcher // maneja cuando mandar y los acks
+	batches        *batch.MultiBatcher
 	clients        map[string]*clientState
-	closed         *closed.Set // clientes que ya mandaron su EndOfResults: lo que llegue de ellos se descarta
+	closed         *closed.Set
 	wal            *persistence.WAL
-	err            error // si fallo un publish o el wal el nodo tiene que morir sin ackear nada mas
+	err            error
 }
 
 func NewJoin(config JoinConfig) (*Join, error) {
@@ -80,7 +79,7 @@ func NewJoin(config JoinConfig) (*Join, error) {
 		clients:               make(map[string]*clientState),
 		closed:                closed.New(),
 	}
-	// en el restore se aplica al estado y la salida se tira: ya se publico antes de loggear
+
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
 		_, err := j.apply(data)
 		return err
@@ -171,7 +170,6 @@ func (j *Join) callback(msg middleware.Message, ack func(), nack func()) {
 		}
 	}
 	if out.eof != nil {
-		// las palabras que quedaron en los batches tienen que llegar al gateway antes que el EOF
 		if err := j.batches.Flush(); err != nil {
 			j.fail(err)
 			return
@@ -242,7 +240,7 @@ func (j *Join) handleLangWords(group inner.LangWordGroup) []string {
 	}
 	if j.closed.Has(header.ClientID) {
 		slog.Warn(logmsg.DiscardedClientClosed, "client", group.Header.ClientID, "type", "langWords", "lang", group.Lang, "words", len(group.Words))
-		return nil // el cliente ya cerro, palabras repetidas de un stopwords que se cayo y volvio
+		return nil
 	}
 	state := j.client(header.ClientID)
 	if state.processed.Seen(header.Seq) {
@@ -282,7 +280,6 @@ func (j *Join) handleEndOfRecords(header inner.Header, sender int) bool {
 	if !state.stopwords.TryFinish() {
 		return false // faltan replicas de stopwords por terminar
 	}
-	// ya no llega nada mas de este cliente (salvo repetidos): se borra su estado y queda la lapida
 	delete(j.clients, header.ClientID)
 	j.closed.Add(header.ClientID)
 	return true
@@ -312,7 +309,6 @@ func (j *Join) send(gatewayID string, body []byte) error {
 }
 
 // encodeState escribe el estado de los clientes abiertos y los cerrados para el snapshot del wal.
-// el MultiBatcher no se guarda: Sync solo se llama desde commit(), con los batches ya mandados
 func (j *Join) encodeState() []byte {
 	var w codec.Writer
 	w.Uint32(uint32(len(j.clients)))

@@ -49,7 +49,7 @@ type JoinAverage struct {
 	outputExchange    string
 	aboveAverageKeys  []string
 	clients           map[string]*clientState
-	closed            *closed.Set // clientes que ya mandaron su promedio: lo que llegue de ellos se descarta
+	closed            *closed.Set
 	wal               *persistence.WAL
 	err               error
 }
@@ -224,7 +224,6 @@ func (j *JoinAverage) handlePartialAverage(header inner.Header, partial inner.Pa
 		words += p.Words
 		abstracts += p.Abstracts
 	}
-	// ya no llega nada mas de este cliente (salvo repetidos): se borra su estado y queda la lapida
 	delete(j.clients, header.ClientID)
 	j.closed.Add(header.ClientID)
 

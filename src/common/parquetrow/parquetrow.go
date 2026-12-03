@@ -197,7 +197,7 @@ func Decode(r io.Reader) (*ParquetRow, error) {
 		*number = int64(binary.BigEndian.Uint64(buf[:]))
 	}
 
-	//al final carga las sections
+	// al final carga las sections
 	if _, err := io.ReadFull(r, buf[:uint32Size]); err != nil {
 		return nil, err
 	}

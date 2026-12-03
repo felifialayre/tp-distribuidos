@@ -36,27 +36,19 @@ type clientHandler struct {
 	conn       net.Conn
 	protocol   *external.Protocol
 	mom        middleware.MultiRabbitMiddleware
-	exchange   string   // exchange al que se publican las filas
-	filterKeys []string // una clave de ruteo por replica del filter
-	// por consulta, que replicas ya mandaron su EndOfResults.
+	exchange   string
+	filterKeys []string
 	barriers map[external.Query]*barrier.Barrier
-	// por consulta, los resultados ya escritos, por Seq de la fila
 	processedResults map[external.Query]*dedup.Set
 	processedQ3      map[int]*dedup.Set
 	processedQ4      *dedup.Set
 	processedQ5      map[int]*dedup.Set
 
-	// seq numera las filas de este cliente para que el pipeline pueda reconocer
-	// mensajes repetidos.
 	seq uint64
 
-	// los resultados no se mandan de a uno, se juntan por consulta hasta llegar a
-	// resultBatchSize bytes o hasta que termina la consulta (llegan todos sus EndOfResults)
 	resultBatchSize int
 	resultBatches   map[external.Query]*external.ResultBuffer
 
-	// las filas no se publican de a una, se juntan por replica del filter hasta llegar a
-	// recordBatchBytes o hasta el EOF. Si el cliente se desconecta lo que quedo se tira
 	filterBatcher *batch.Batcher[string, inner.ClientRecord]
 }
 
@@ -137,7 +129,6 @@ func (h *clientHandler) handleBatch() error {
 
 func (h *clientHandler) handleEndOfRecords() error {
 	slog.Info("End of records", "client", h.clientID)
-	// las filas que quedaron juntando tienen que llegar a los filters antes que el EOF
 	if err := h.filterBatcher.Flush(); err != nil {
 		return err
 	}
@@ -244,7 +235,7 @@ func (h *clientHandler) q5Processed(sender int) *dedup.Set {
 func (h *clientHandler) addResult(query external.Query, fields []string) error {
 	if replicas, ok := h.barriers[query]; ok && replicas.Finished() {
 		slog.Warn(logmsg.DiscardedClientClosed, "client", h.clientID, "type", "result", "query", query)
-		return nil // la consulta ya cerro, resultado repetido o tardio
+		return nil
 	}
 
 	batch, ok := h.resultBatches[query]
@@ -294,7 +285,6 @@ func (h *clientHandler) sendEndOfResults(query external.Query, sender int) error
 		return nil // faltan replicas por terminar esta consulta
 	}
 
-	// lo que quedo juntando sale antes del EndOfResults, el cliente recibe todas las filas y despues el fin
 	if err := h.flush(query); err != nil {
 		return err
 	}
@@ -324,7 +314,6 @@ func (h *clientHandler) addRecord(row *parquetrow.ParquetRow) error {
 		ImageURL:     row.Image.ContentURL,
 		Abstract:     row.Abstract,
 	}
-	// la misma url va siempre a la misma replica
 	key := h.filterKeys[crc32.ChecksumIEEE([]byte(row.URL))%uint32(len(h.filterKeys))]
 	h.filterBatcher.Add(key, inner.ClientRecord{Header: h.recordHeader(), Record: record})
 	if h.filterBatcher.Full() {

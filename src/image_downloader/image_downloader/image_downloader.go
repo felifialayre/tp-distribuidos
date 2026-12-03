@@ -18,12 +18,10 @@ import (
 )
 
 type ImageDownloaderConfig struct {
-	// info del nodo + input
 	InputFilterExchange string
 	IDownloaderPrefix   string
 	IDownloaderID       int
 
-	// cuantas replicas de filter mandan biografias: cada una manda su propio EOF
 	FilterAmount int
 
 	// cantidad de goroutines que bajan imágenes en paralelo
@@ -77,8 +75,8 @@ type clientState struct {
 type bioState int
 
 const (
-	waiting     bioState = iota // en el wal pero sin worker: espera la reentrega despues de una caida
-	downloading                 // la tiene un worker
+	waiting bioState = iota
+	downloading
 )
 
 type ImageDownloader struct {
@@ -94,7 +92,7 @@ type ImageDownloader struct {
 
 	mutex   sync.Mutex // protege clients, wal y err. el wal se escribe en el mismo orden en que cambia el estado
 	clients map[string]*clientState
-	closed  *closed.Set // clientes que ya mandaron su EndOfResults: lo que llegue de ellos se descarta
+	closed  *closed.Set
 	wal     *persistence.WAL
 	err     error
 }
@@ -113,7 +111,6 @@ func NewImageDownloader(config ImageDownloaderConfig) (*ImageDownloader, error) 
 		clients:               make(map[string]*clientState),
 		closed:                closed.New(),
 	}
-	// en el restore se aplica al estado y la salida se tira: ya se publico antes de loggear
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
 		_, err := downloader.apply(data)
 		return err
@@ -151,7 +148,6 @@ func (downloader *ImageDownloader) setUpRabbitCommunication(config ImageDownload
 	mom, err := middleware.CreateMultiRabbitMiddleware(middleware.ConnSettings{
 		Hostname: config.MomHost,
 		Port:     config.MomPort,
-		// con W workers queremos W descargas en al mismo tiempo y una extra para el EOF
 		Prefetch: config.Workers + 4,
 	})
 	if err != nil {
@@ -175,7 +171,7 @@ func (downloader *ImageDownloader) Run() error {
 	downloader.startWorkers()
 	err := downloader.mom.StartConsuming()
 	close(downloader.jobs)
-	downloader.wg.Wait() // espera las descargas en curso antes de cortar
+	downloader.wg.Wait()
 	if err != nil {
 		return err
 	}
@@ -224,7 +220,7 @@ func (downloader *ImageDownloader) callback(msg middleware.Message, ack func(), 
 			nack()
 			return
 		}
-		downloader.onBiography(header, biography, data, ack) // el ack lo hace el worker
+		downloader.onBiography(header, biography, data, ack)
 	case inner.OpEndOfRecords:
 		if _, _, err := inner.DecodeEndOfRecords(data); err != nil {
 			slog.Error("Decoding EOF", "err", err)
@@ -252,11 +248,11 @@ func (downloader *ImageDownloader) onBiography(header inner.Header, biography in
 	if downloader.closed.Has(header.ClientID) {
 		downloader.mutex.Unlock()
 		slog.Warn(logmsg.DiscardedClientClosed, "client", header.ClientID, "type", "biography", "seq", header.Seq, "url", biography.URL)
-		ack() // el cliente ya cerro, biografia repetida de un filter que se cayo y volvio
+		ack()
 		return
 	}
 	state := downloader.clientLocked(header)
-	st, isPending := state.pending[header.Seq] //devuelve el valor y si la clave existe (si no existe st es waiting por default)
+	st, isPending := state.pending[header.Seq]
 	if state.done.Seen(header.Seq) || st == downloading {
 		downloader.mutex.Unlock()
 		slog.Warn("Duplicate biography discarded", "client", header.ClientID, "seq", header.Seq, "url", biography.URL)
@@ -264,7 +260,6 @@ func (downloader *ImageDownloader) onBiography(header inner.Header, biography in
 		return
 	}
 	if !isPending {
-		// nueva. si ya estaba pendiente es la reentrega de una que se loggeo antes de la caida
 		if err := downloader.handleLocked(entryReceived, data); err != nil {
 			downloader.mutex.Unlock()
 			downloader.fail(err)
@@ -324,7 +319,7 @@ func (downloader *ImageDownloader) onBiographyDone(j job) {
 	if downloader.closed.Has(j.header.ClientID) {
 		downloader.mutex.Unlock()
 		slog.Warn("Biography discarded, client already closed", "client", j.header.ClientID, "seq", j.header.Seq, "url", j.biography.URL)
-		j.ack() // se desconecto mientras se bajaba la imagen -> no se loggea, su estado ya no existe
+		j.ack()
 		return
 	}
 	err := downloader.handleLocked(entryDone, j.data)
@@ -403,7 +398,7 @@ func (downloader *ImageDownloader) apply(entry []byte) (*inner.Header, error) {
 		if downloader.closed.Has(header.ClientID) {
 			return nil, nil // el cliente ya cerro: no se le recrea el estado
 		}
-		downloader.clientLocked(header).pending[header.Seq] = waiting // en el restore ningun worker la tiene: espera la reentrega
+		downloader.clientLocked(header).pending[header.Seq] = waiting
 		return nil, nil
 	case entryDone:
 		header, _, err := inner.DecodeBiography(data)
@@ -446,8 +441,6 @@ func (downloader *ImageDownloader) tryClose(state *clientState) *inner.Header {
 	if len(state.pending) > 0 || !state.filters.TryFinish() {
 		return nil
 	}
-	// sin pendientes ningun worker tiene biografias de este cliente y no llega nada mas (salvo repetidos):
-	// se borra su estado y queda la lapida
 	downloader.forgetLocked(state.header.ClientID)
 	header := state.header
 	return &header

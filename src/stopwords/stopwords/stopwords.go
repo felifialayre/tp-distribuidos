@@ -24,25 +24,23 @@ type StopwordsConfig struct {
 	StopwordsPrefix     string
 	StopwordsID         int
 
-	// cuantos filters (replicas) mandan abstracts: cada uno manda su propio EndOfRecords
 	FilterAmount int
 
-	// palabras con idioma al join, keys: JoinPrefix + ID (recorriendo JoinAmount)
+	// palabras con idioma al join, keys: JoinPrefix + ID
 	OutputJoinExchange string
 	JoinPrefix         string
 	JoinAmount         int
 
-	// palabras a los accumulators (Q4), keys: AccumulatorPrefix + ID (recorriendo AccumulatorAmount)
+	// palabras a los accumulators (Q4), keys: AccumulatorPrefix + ID
 	OutputAccumulatorExchange string
 	AccumulatorPrefix         string
 	AccumulatorAmount         int
 
-	// articulos de 2021 en adelante al above average filter (Q5), keys: AboveAveragePrefix + ID (recorriendo AboveAverageAmount)
+	// articulos de 2021 en adelante al above average filter (Q5), keys: AboveAveragePrefix + ID
 	OutputAboveAverageExchange string
 	AboveAveragePrefix         string
 	AboveAverageAmount         int
 
-	// tamano de los batches que salen (join, accumulators y above average)
 	BatchBytes int
 
 	MomHost string
@@ -53,12 +51,12 @@ type StopwordsConfig struct {
 
 type StopwordsFilter struct {
 	mom                middleware.MultiRabbitMiddleware
-	stopwordsID        int // con el que firma los EOF que emite
+	stopwordsID        int
 	filterAmount       int
 	outputJoinExchange string
 	outputJoinKeys     []string
 	joinBatcher        *batch.Batcher[string, inner.LangWordGroup]
-	batches            *batch.MultiBatcher // maneja cuando mandar los batchers y los acks
+	batches            *batch.MultiBatcher
 
 	accumulatorBatcher  *batch.Batcher[string, inner.Words]
 	aboveAverageBatcher *batch.Batcher[string, inner.ClientQ5Article]
@@ -71,7 +69,7 @@ type StopwordsFilter struct {
 
 	filterBarriers     map[string]*barrier.Barrier
 	processedAbstracts map[string]*dedup.Set
-	closed             *closed.Set // clientes que ya mandaron su EOF: lo que llegue de ellos se descarta
+	closed             *closed.Set
 	wal                *persistence.WAL
 	err                error
 }
@@ -96,7 +94,7 @@ func NewStopwordsFilter(config StopwordsConfig) (*StopwordsFilter, error) {
 		processedAbstracts: make(map[string]*dedup.Set),
 		closed:             closed.New(),
 	}
-	// el unico estado son las barreras, en el wal solo hay EOFs y disconnects: se aplican y la salida se tira, ya se publico
+
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
 		_, err := s.apply(data)
 		return err
@@ -242,7 +240,6 @@ func (s *StopwordsFilter) callback(msg middleware.Message, ack func(), nack func
 	}
 }
 
-// fail deja de consumir sin ackear: el nodo muere, el monitor lo levanta y con el Restore sigue
 func (s *StopwordsFilter) fail(err error) {
 	slog.Error("Stopping stopwords", "err", err)
 	s.err = err
@@ -251,7 +248,7 @@ func (s *StopwordsFilter) fail(err error) {
 
 // apply aplica un mensaje de control al estado del cliente y devuelve su header si con este cerro,
 // nunca manda: lo usa tambien el Restore, que solo tiene los bytes del log y necesita el opcode para
-// saber que aplicar. Los abstracts no pasan por aca, no cambian el estado
+// saber que aplicar.
 func (s *StopwordsFilter) apply(data []byte) (*inner.Header, error) {
 	op, err := inner.ReadOpcode(data)
 	if err != nil {
@@ -317,7 +314,7 @@ func (s *StopwordsFilter) forget(clientID string) {
 func (s *StopwordsFilter) handleAbstract(header inner.Header, abstract inner.Abstract) {
 	if s.closed.Has(header.ClientID) {
 		slog.Warn(logmsg.DiscardedClientClosed, "client", header.ClientID, "type", "abstract", "url", abstract.URL)
-		return // el cliente ya cerro, abstract repetido de un filter que se cayo y volvio
+		return
 	}
 	processed := s.abstractsProcessed(header.ClientID)
 	if processed.Seen(header.Seq) {
@@ -389,13 +386,10 @@ func (s *StopwordsFilter) forwardClosed(op inner.Opcode, header inner.Header) er
 		body = inner.EncodeClientDisconnect(header)
 	}
 
-	// lo que quedo en los batches tiene que llegar antes
-	// se vacian todos los buffers: salen tambien palabras de otros clientes, que solo llegan antes
 	if err := s.batches.Flush(); err != nil {
 		return err
 	}
 
-	// le aviso a todas las replicas del join, de los accumulators y de los above average filters
 	msg := middleware.Message{Body: string(body)}
 	if err := s.mom.Publish(s.outputJoinExchange, s.outputJoinKeys, msg); err != nil {
 		return err
@@ -431,7 +425,6 @@ func route(hashKey string, keys []string) string {
 }
 
 // encodeState escribe las barreras de los clientes abiertos y los cerrados para el snapshot del wal.
-// processedAbstracts no va: los abstracts no se loggean, asi que tampoco se reconstruye en el restore
 func (s *StopwordsFilter) encodeState() []byte {
 	var w codec.Writer
 	w.Uint32(uint32(len(s.filterBarriers)))

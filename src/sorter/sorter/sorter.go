@@ -22,10 +22,8 @@ type SorterConfig struct {
 	SorterPrefix         string
 	SorterID             int
 
-	// cuantos reducers (replicas) mandan su top, cada uno manda su propio EndOfRecords
 	ReducerAmount int
 
-	// resultado de Q4, directo al gateway
 	OutputGatewayExchange string
 
 	MomHost string
@@ -46,9 +44,9 @@ type Sorter struct {
 	reducerAmount int
 	outputGateway string
 	clients       map[string]*clientState
-	closed        *closed.Set // clientes que ya mandaron su top: lo que llegue de ellos se descarta
+	closed        *closed.Set
 	wal           *persistence.WAL
-	err           error // si fallo el wal o un publish: deja de procesar y ackear, Run lo devuelve y el nodo muere
+	err           error
 }
 
 // un mensaje a mandar al gateway
@@ -68,7 +66,7 @@ func NewSorter(config SorterConfig) (*Sorter, error) {
 		clients:       make(map[string]*clientState),
 		closed:        closed.New(),
 	}
-	// en el restore se aplica al estado y la salida se tira: ya se publico antes de loggear
+
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
 		_, err := s.apply(data)
 		return err
@@ -204,10 +202,9 @@ func (s *Sorter) apply(data []byte) ([]output, error) {
 func (s *Sorter) handleWordCounts(header inner.Header, counts []inner.WordCount, sender int) {
 	if s.closed.Has(header.ClientID) {
 		slog.Warn(logmsg.DiscardedClientClosed, "client", header.ClientID, "type", "wordCounts", "counts", len(counts))
-		return // el cliente ya cerro, top repetido de un reducer que se cayo y volvio
+		return
 	}
 	state := s.client(header.ClientID)
-	// cada reducer manda un solo top parcial por cliente, asi que el emisor nombra al mensaje
 	if state.processed.Seen(uint64(sender)) {
 		slog.Info("Duplicate partial top discarded", "client", header.ClientID, "reducer", sender, "counts", len(counts))
 		return

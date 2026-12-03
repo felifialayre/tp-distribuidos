@@ -23,7 +23,6 @@ type ReducerConfig struct {
 	ReducerPrefix            string
 	ReducerID                int
 
-	// cuantos accumulators (replicas) mandan conteos, cada uno manda su propio EndOfRecords
 	AccumulatorAmount int
 
 	// top parcial al sorter, keys: SorterPrefix + ID (recorriendo SorterAmount)
@@ -50,7 +49,7 @@ type Reducer struct {
 	outputExchange    string
 	sorterKeys        []string
 	clients           map[string]*clientState
-	closed            *closed.Set // clientes que ya mandaron su top parcial: lo que llegue de ellos se descarta
+	closed            *closed.Set
 	wal               *persistence.WAL
 	err               error
 }
@@ -73,7 +72,7 @@ func NewReducer(config ReducerConfig) (*Reducer, error) {
 		clients:           make(map[string]*clientState),
 		closed:            closed.New(),
 	}
-	// en el restore se aplica al estado y la salida se tira: ya se publico antes de loggear
+
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
 		_, err := r.apply(data)
 		return err
@@ -216,7 +215,7 @@ func (r *Reducer) apply(data []byte) ([]output, error) {
 func (r *Reducer) handleWordCounts(header inner.Header, counts []inner.WordCount, sender, chunk int) {
 	if r.closed.Has(header.ClientID) {
 		slog.Warn(logmsg.DiscardedClientClosed, "client", header.ClientID, "type", "wordCounts", "counts", len(counts))
-		return // el cliente ya cerro, conteos repetidos de un accumulator que se cayo y volvio
+		return
 	}
 	state := r.client(header.ClientID)
 	processed := chunksProcessed(state, sender)
@@ -256,7 +255,7 @@ func (r *Reducer) handleEndOfRecords(header inner.Header, sender int) []output {
 		top.Add(inner.WordCount{Word: word, Count: count})
 	}
 	slog.Info("Partial top ready", "client", header.ClientID, "words", len(state.counts))
-	// ya no llega nada mas de este cliente (salvo repetidos): se borra su estado y queda la lapida
+
 	delete(r.clients, header.ClientID)
 	r.closed.Add(header.ClientID)
 
@@ -281,7 +280,6 @@ func (r *Reducer) handleClientDisconnect(header inner.Header) []output {
 	delete(r.clients, header.ClientID)
 	r.closed.Add(header.ClientID)
 
-	// todos los conteos de un cliente van al mismo sorter, el disconnect tambien
 	key := []string{r.sorterKeys[crc32.ChecksumIEEE([]byte(header.ClientID))%uint32(len(r.sorterKeys))]}
 	return []output{{key: key, body: inner.EncodeClientDisconnect(header)}}
 }
@@ -307,7 +305,7 @@ func (r *Reducer) encodeState() []byte {
 			w.String(word)
 			w.Uint32(count)
 		}
-		// un set de chunks por accumulator
+
 		w.Uint32(uint32(len(state.processed)))
 		for sender, chunks := range state.processed {
 			w.Int(sender)

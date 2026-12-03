@@ -28,13 +28,13 @@ const (
 )
 
 // WAL es un log en disco donde solo se agrega al final. Cada entrada va como [largo][crc32][datos]:
-// si se cae la maquina escribiendo, la ultima entrada queda cortada o con basura y Restore la descarta.
+// si se cae la maquina mientras se escribia, la ultima entrada queda cortada o con basura y Restore la descarta.
 // En el directorio estan el snapshot (si hay) y wal.<gen>, con las entradas posteriores al snapshot
 type WAL struct {
 	dir       string
 	file      *os.File
 	gen       uint64
-	written   int64 // bytes en wal.<gen>, para saber cuando tomar el snapshot
+	written   int64 // bytes en el wal, para saber cuando tomar el snapshot
 	snapshots *Snapshots
 	err       error
 }
@@ -63,7 +63,6 @@ func OpenAndRestore(dir string, apply func([]byte) error, snapshots *Snapshots) 
 		file.Close()
 		return nil, err
 	}
-	// si se cayo tomando un snapshot pudo quedar el wal anterior: ya esta todo en el snapshot
 	if err := w.removeOldWals(); err != nil {
 		file.Close()
 		return nil, err
@@ -71,10 +70,10 @@ func OpenAndRestore(dir string, apply func([]byte) error, snapshots *Snapshots) 
 	return w, nil
 }
 
+// O_RDWR: Abrir para leer y escribir
+// O_CREATE: Si el archivo no existe lo crea
+// O_APPEND: cada write va al final, aunque Restore haya truncado o movido el offset para leer
 func openFile(path string) (*os.File, error) {
-	// O_RDWR: Abrir para leer y escribir
-	// O_CREATE: Si el archivo no existe lo crea
-	// O_APPEND: cada write va al final, aunque Restore haya truncado o movido el offset para leer
 	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_APPEND, filePerm)
 	if err != nil {
 		return nil, err
@@ -103,7 +102,7 @@ func (w *WAL) restore(apply func([]byte) error) error {
 	// recien abierto el offset de lectura esta en 0, por eso restore va antes de cualquier Append
 	reader := bufio.NewReaderSize(w.file, restoreReadBufSize)
 	header := make([]byte, walHeaderSize)
-	var offset int64 // hasta donde llegan las entradas validas
+	var offset int64
 	entries := 0
 	for size-offset >= walHeaderSize {
 		if _, err := io.ReadFull(reader, header); err != nil {
@@ -112,14 +111,14 @@ func (w *WAL) restore(apply func([]byte) error) error {
 		length := int64(binary.BigEndian.Uint32(header))
 		crc := binary.BigEndian.Uint32(header[4:])
 		if size-offset-walHeaderSize < length {
-			break // entrada cortada, se cayo escribiendo y quedo incompleto
+			break
 		}
 		data := make([]byte, length)
 		if _, err := io.ReadFull(reader, data); err != nil {
 			return err
 		}
 		if crc32.ChecksumIEEE(data) != crc {
-			break // se cayo escribiendo y quedo basura
+			break
 		}
 		if err := apply(data); err != nil {
 			return err

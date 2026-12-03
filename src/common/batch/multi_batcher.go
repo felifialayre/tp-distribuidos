@@ -36,10 +36,8 @@ func NewMultiBatcher(maxPending int, log Log, batchers ...flusher) *MultiBatcher
 	return &MultiBatcher{batchers: batchers, maxPending: maxPending, log: log}
 }
 
-// Done se llama en vez de ack() cuando se termino de procesar un mensaje de entrada, o sea entre mensajes:
-// es el unico lugar (ademas de Flush y FlushAll) donde se manda.
-// Si los buffers estan vacios no hay nada en memoria y se ackea ya (ej. el EOF, que viene despues de un Flush,
-// si se guardara su ack y era el ultimo cliente quedaria sin ack para siempre).
+// Done se llama en vez de ack() cuando se termino de procesar un mensaje de entrada, es el unico lugar
+// (ademas de Flush y FlushAll) donde se manda. Si los buffers estan vacios no hay nada en memoria y se ackea ya.
 // Si no, el ack espera al proximo vaciado. Se vacia todo si algun batcher paso el limite
 // o si se llego a maxPending, porque rabbit no va a mandar mas.
 // entry es el mensaje de entrada, va al wal recien cuando su salida ya se publico.

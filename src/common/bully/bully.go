@@ -141,14 +141,10 @@ func (b *Bully) election() {
 		case <-b.answers:
 			// alguien mayor esta vivo, sigue abajo esperando que se anuncie
 		case <-b.coordinators:
-			return // mientras esperaba se anuncio uno mayor: ya hay lider
+			return // mientras esperaba se anuncio uno mayor, ya hay lider
 		case <-b.done:
 			return
 		case <-time.After(b.config.ElectionTimeout):
-			// nadie mayor contesto: el lider soy yo. Salvo que ya se haya anunciado uno mayor y este vivo:
-			// si dos monitors arrancan a la vez el ELECTION puede llegar antes de que el otro escuche y
-			// perderse (es UDP), pero su COORDINATOR si llega. Sin esto este se proclamaria igual.
-			// Se hace el ping porque si la eleccion arranco porque se cayo el lider, el anotado es el viejo
 			if !b.higherLeaderAlive() {
 				b.becomeLeader()
 			}

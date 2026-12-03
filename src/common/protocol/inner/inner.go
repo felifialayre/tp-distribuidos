@@ -6,7 +6,6 @@ import (
 	"io"
 )
 
-// tipo de mensaje
 type Opcode uint8
 
 const (
@@ -34,9 +33,7 @@ var ErrUnexpectedOpcode = errors.New("inner: unexpected opcode")
 type Header struct {
 	ClientID  string
 	GatewayID string
-	// Seq es el numero de la fila del cliente que origino el mensaje. Lo asigna el
-	// clientHandler del gateway una sola vez.
-	Seq uint64
+	Seq       uint64
 }
 
 // Formato mensajes:
@@ -88,8 +85,6 @@ func readHeader(r *bytes.Reader, expected Opcode) (Header, error) {
 	}
 	return Header{ClientID: clientID, GatewayID: gatewayID, Seq: seq}, nil
 }
-
-// en los mensajes en batch cada item lleva su header, sin el opcode (va uno solo al principio)
 
 func itemHeaderSize(h Header) int {
 	return 2*stringPrefixSize + len(h.ClientID) + len(h.GatewayID) + uint64Size

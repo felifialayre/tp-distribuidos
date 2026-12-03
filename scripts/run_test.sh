@@ -85,7 +85,9 @@ fi
 # paso 2) compose build y compose up
 
 step "levanto todo de cero"
-docker compose down --volumes > /dev/null 2>&1 #los baja por si quedo algo y no lo muestra
+# --remove-orphans baja tambien los que ya no estan en el compose
+# (si se bajaron replicas en nodes.yaml)
+docker compose down --volumes --remove-orphans > /dev/null 2>&1
 rm -rf output/client_*  # borra los resultados de corridas viejas
 # la salida del build va al log, se muestra una parte en la terminal si falla
 if ! docker compose build > "$LOG_DIR/build.log" 2>&1; then

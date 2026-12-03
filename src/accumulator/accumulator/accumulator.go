@@ -18,7 +18,6 @@ import (
 	"tp-distribuidos/common/protocol/inner"
 )
 
-// cuantos pares palabra/cantidad van como maximo en un mensaje hacia un reducer
 const maxCountsPerMessage = 50000
 
 type AccumulatorConfig struct {
@@ -27,7 +26,6 @@ type AccumulatorConfig struct {
 	AccumulatorPrefix      string
 	AccumulatorID          int
 
-	// cuantas replicas de stopwords mandan palabras, cada una manda su propio EndOfRecords
 	StopwordsAmount int
 
 	// conteos a los reducers, keys: ReducerPrefix + ID (recorriendo ReducerAmount)
@@ -55,14 +53,14 @@ type clientState struct {
 
 type Accumulator struct {
 	mom                 middleware.MultiRabbitMiddleware
-	accumulatorID       int // con el que firma el EOF y el parcial que emite
+	accumulatorID       int
 	stopwordsAmount     int
 	outputExchange      string
 	reducerKeys         []string
 	joinAverageExchange string
 	joinAverageKeys     []string
 	clients             map[string]*clientState
-	closed              *closed.Set // clientes que ya mandaron sus conteos: lo que llegue de ellos se descarta
+	closed              *closed.Set
 	wal                 *persistence.WAL
 	err                 error
 }
@@ -88,7 +86,7 @@ func NewAccumulator(config AccumulatorConfig) (*Accumulator, error) {
 		clients:             make(map[string]*clientState),
 		closed:              closed.New(),
 	}
-	// en el restore se aplica al estado y la salida se tira: ya se publico antes de loggear
+
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
 		_, err := a.apply(data)
 		return err
@@ -273,13 +271,11 @@ func (a *Accumulator) handleEndOfRecords(header inner.Header, sender int) []outp
 	}
 	slog.Info("End of words", "client", header.ClientID, "words", len(state.counts))
 
-	// ya no llega nada mas de este cliente (salvo repetidos): se borra su estado y queda la lapida
 	delete(a.clients, header.ClientID)
 	a.closed.Add(header.ClientID)
 	outputs := a.countsOutputs(header, state.counts)
 	outputs = append(outputs, output{exchange: a.outputExchange, keys: a.reducerKeys, body: inner.EncodeEndOfRecords(header, a.accumulatorID)})
 
-	// todos los parciales de un cliente van al mismo join average; el parcial hace de EOF
 	key := a.joinAverageKeys[route(header.ClientID, len(a.joinAverageKeys))]
 	body := inner.EncodePartialAverage(header, state.partialAverage, a.accumulatorID)
 	return append(outputs, output{exchange: a.joinAverageExchange, keys: []string{key}, body: body})
@@ -299,8 +295,6 @@ func (a *Accumulator) handleClientDisconnect(header inner.Header) []output {
 	a.closed.Add(header.ClientID)
 
 	body := inner.EncodeClientDisconnect(header)
-	// a todos los reducers, que se reparten las palabras. al join average le llegan todos los
-	// parciales del cliente, asi que alcanza con el que le toca por su id
 	key := a.joinAverageKeys[route(header.ClientID, len(a.joinAverageKeys))]
 	return []output{
 		{exchange: a.outputExchange, keys: a.reducerKeys, body: body},

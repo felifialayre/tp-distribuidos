@@ -41,7 +41,7 @@ type FilterConfig struct {
 
 type Filter struct {
 	mom                       middleware.MultiRabbitMiddleware
-	filterID                  int // con el que firma los EOF que emite
+	filterID                  int
 	outputStopwordsExchange   string
 	outputStopwordsKeys       []string // una clave de ruteo por replica de stopwords
 	outputIDownloaderExchange string
@@ -137,10 +137,6 @@ func (f *Filter) Shutdown() {
 	_ = f.mom.StopConsuming()
 }
 
-// un mensaje roto se descarta (nack), reintentarlo fallaria siempre. Si falla un publish el mensaje
-// esta bien: se muere sin ackear y al volver rabbit lo reentrega.
-// El ack lo maneja el MultiBatcher: los abstracts y los resultados de Q1 se juntan en batches y los
-// mensajes de filas se ackean recien cuando su salida se publico
 func (f *Filter) callback(msg middleware.Message, ack func(), nack func()) {
 	if f.err != nil {
 		return // ya fallo: no se ackea, al cerrar la conexion rabbit lo reentrega
@@ -161,14 +157,12 @@ func (f *Filter) callback(msg middleware.Message, ack func(), nack func()) {
 			nack()
 			return
 		}
-		// viene un batch de filas del gateway, el mensaje se ackea entero cuando salio todo lo de sus filas
 		for _, rec := range records {
 			if err = f.handleRecord(rec.Header, rec.Record); err != nil {
 				break
 			}
 		}
 	case inner.OpEndOfRecords:
-		// el emisor no se usa, el filter no tiene barrera, reenvia el EOF al recibirlo
 		header, _, decodeErr := inner.DecodeEndOfRecords(data)
 		if decodeErr != nil {
 			slog.Error("Decoding EOF", "err", decodeErr)
@@ -222,7 +216,7 @@ func (f *Filter) q1(header inner.Header, row inner.Record) {
 	modified, err := parquetrow.ParseDate(row.DateModified)
 	if err != nil {
 		slog.Warn("Invalid date_modified", "client", header.ClientID, "url", row.URL, "err", err)
-		return // la fila se descarta, no es un error del mensaje
+		return
 	}
 	if !modified.Before(parquetrow.CutoffDate) {
 		return
@@ -241,8 +235,6 @@ func (f *Filter) q2(header inner.Header, row inner.Record) error {
 		return nil
 	}
 
-	// Decidi no batchear las biografias porque el image downloader tarda un monton
-	// y puede que lo maten en el medio lo que implique mucho reintentos de lo mismo
 	bio := inner.Biography{Name: row.Name, URL: row.URL, ImageURL: row.ImageURL}
 	key := f.outputIDownloaderKeys[crc32.ChecksumIEEE([]byte(row.URL))%uint32(len(f.outputIDownloaderKeys))]
 	return f.mom.Publish(f.outputIDownloaderExchange, []string{key}, middleware.Message{Body: string(inner.EncodeBiography(header, bio))})
@@ -263,7 +255,6 @@ func (f *Filter) q345(header inner.Header, row inner.Record) {
 		return // abstract nulo: no cuenta para Q3, Q4 ni Q5 (igual que el notebook)
 	}
 	abs := inner.Abstract{URL: row.URL, Lang: row.InLanguage, DateModified: row.DateModified, Text: row.Abstract}
-	// la misma url va siempre a la misma replica
 	key := f.outputStopwordsKeys[crc32.ChecksumIEEE([]byte(row.URL))%uint32(len(f.outputStopwordsKeys))]
 	f.stopwordsBatcher.Add(key, inner.ClientAbstract{Header: header, Abstract: abs})
 }
@@ -278,24 +269,19 @@ func (f *Filter) publishQ1Results(gatewayID string, results []inner.ClientQ1Resu
 
 func (f *Filter) handleEndOfRecords(header inner.Header) error {
 	slog.Info("Forwarding EOF", "client", header.ClientID, "filter", f.filterID)
-	// lo que quedo en los batches tiene que llegar antes que el EOF (salen tambien cosas de otros
-	// clientes, que solo llegan antes)
 	if err := f.batches.Flush(); err != nil {
 		return err
 	}
-	//manda EOF al gateway (flujo q1)
 	if err := f.send(header.GatewayID, inner.EncodeEndOfResults(header, inner.Q1, f.filterID)); err != nil {
 		return err
 	}
 
 	eof := inner.EncodeEndOfRecords(header, f.filterID)
 
-	// manda EOF al image downloader (flujo q2)
 	if err := f.mom.Publish(f.outputIDownloaderExchange, f.outputIDownloaderKeys, middleware.Message{Body: string(eof)}); err != nil {
 		return err
 	}
 
-	// manda EOF al stopWords (flujo q345)
 	return f.mom.Publish(f.outputStopwordsExchange, f.outputStopwordsKeys, middleware.Message{Body: string(eof)})
 }
 
@@ -306,12 +292,10 @@ func (f *Filter) handleClientDisconnect(header inner.Header) error {
 	}
 	disconnect := middleware.Message{Body: string(inner.EncodeClientDisconnect(header))}
 
-	// al image downloader (flujo q2)
 	if err := f.mom.Publish(f.outputIDownloaderExchange, f.outputIDownloaderKeys, disconnect); err != nil {
 		return err
 	}
 
-	// al stopWords (flujo q345)
 	return f.mom.Publish(f.outputStopwordsExchange, f.outputStopwordsKeys, disconnect)
 }
 

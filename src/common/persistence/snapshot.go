@@ -80,9 +80,6 @@ func (w *WAL) loadSnapshot() error {
 
 // snapshot guarda el estado y arranca un wal vacio. El snapshot dice que wal sigue, asi que si se cae
 // en cualquier punto el restore sabe desde donde reaplicar sin aplicar nada dos veces:
-//  1. snapshot con gen+1 (atomico): si se cae antes queda el snapshot viejo y wal.<gen> entero
-//  2. crear wal.<gen+1> vacio: si se cae antes el restore lo crea
-//  3. borrar wal.<gen>: si se cae antes el restore lo borra
 func (w *WAL) snapshot() error {
 	next := w.gen + 1
 	state := w.snapshots.Encode()

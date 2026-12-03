@@ -15,7 +15,6 @@ import (
 	"tp-distribuidos/common/protocol/inner"
 )
 
-// cuantos articulos van como maximo en un mensaje de resultado hacia el gateway
 const maxArticlesPerMessage = 1000
 
 type AboveAverageConfig struct {
@@ -26,7 +25,6 @@ type AboveAverageConfig struct {
 	AboveAveragePrefix     string
 	AboveAverageID         int
 
-	// cuantas replicas de stopwords mandan articulos, cada una manda EOF
 	StopwordsAmount int
 
 	// resultado de Q5, directo al gateway
@@ -47,11 +45,11 @@ type clientState struct {
 
 type AboveAverageFilter struct {
 	mom                   middleware.MultiRabbitMiddleware
-	aboveAverageID        int // con el que firma los EndOfResults que emite
+	aboveAverageID        int
 	stopwordsAmount       int
 	outputGatewayExchange string
 	clients               map[string]*clientState
-	closed                *closed.Set // clientes que ya mandaron su resultado: lo que llegue de ellos se descarta
+	closed                *closed.Set
 	wal                   *persistence.WAL
 	err                   error
 }
@@ -73,7 +71,7 @@ func NewAboveAverageFilter(config AboveAverageConfig) (*AboveAverageFilter, erro
 		clients:               make(map[string]*clientState),
 		closed:                closed.New(),
 	}
-	// en el restore se aplica al estado y la salida se tira: ya se publico antes de loggear
+
 	wal, err := persistence.OpenAndRestore(config.WalPath, func(data []byte) error {
 		_, err := f.apply(data)
 		return err
@@ -206,7 +204,6 @@ func (f *AboveAverageFilter) apply(data []byte) ([]output, error) {
 		if err != nil {
 			return nil, err
 		}
-		// viene un batch de articulos, pueden ser de distintos clientes
 		for _, a := range batch {
 			f.handleArticle(a)
 		}
@@ -231,7 +228,7 @@ func (f *AboveAverageFilter) apply(data []byte) ([]output, error) {
 			return nil, nil // el cliente ya cerro, promedio repetido o tardio
 		}
 		state := f.client(header.ClientID)
-		state.average = &average // asignar el mismo promedio dos veces no cambia nada
+		state.average = &average
 		return f.tryFilter(header), nil
 	case inner.OpClientDisconnect:
 		header, err := inner.DecodeClientDisconnect(data)
@@ -263,7 +260,6 @@ func (f *AboveAverageFilter) tryFilter(header inner.Header) []output {
 		}
 	}
 	slog.Info("Q5 filtered", "client", header.ClientID, "articles", len(state.articles), "above", len(above))
-	// ya no llega nada mas de este cliente (salvo repetidos): se borra su estado y queda la lapida
 	delete(f.clients, header.ClientID)
 	f.closed.Add(header.ClientID)
 

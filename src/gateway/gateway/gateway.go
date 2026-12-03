@@ -297,7 +297,6 @@ func (g *Gateway) handleQ3Results(data []byte) error {
 	if err != nil {
 		return err
 	}
-	// viene un batch de resultados, pueden ser de distintos clientes
 	for _, res := range results {
 		g.sendToClient(res.Header.ClientID, func(client *clientHandler) error {
 			return client.sendQ3Result(sender, res.Header.Seq, res.Result.Words)

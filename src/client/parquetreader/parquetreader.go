@@ -75,7 +75,6 @@ func (r *Reader) Next() (*parquetrow.ParquetRow, error) {
 func decodeRow(record map[string]any) (*parquetrow.ParquetRow, error) {
 	d := &rowDecoder{record: record}
 
-	// sections ya viene como texto JSON en el parquet
 	sections, err := parseSections(d.text("sections"))
 	if err != nil {
 		d.fail(fmt.Errorf("parquetreader: column \"sections\": %w", err))

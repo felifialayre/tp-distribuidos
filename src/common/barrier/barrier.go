@@ -11,7 +11,7 @@ type Barrier struct {
 }
 
 // New crea la barrera de un cliente, expected es la cantidad de replicas que le
-// van a avisar (el *_AMOUNT del nodo de arriba).
+// van a avisar
 func New(expected int) *Barrier {
 	return &Barrier{senders: make([]bool, expected)}
 }
@@ -35,11 +35,6 @@ func (b *Barrier) Complete() bool {
 // TryFinish devuelve true UNA sola vez, cuando la barrera esta completa y todavia
 // no se cerro. La idea es que en caso de caídas se vuelva a construir el estado
 // de la barrera y puede volver a dar true
-// Esta separado de Complete porque algunos nodos tienen condiciones adicionales como
-// el image downloader que espera que no queden descargas en curso y el above
-// average filter espera tambien el promedio.
-// Flujo:
-// complete -> true -> reviso siguiente condición -> try_finish()
 func (b *Barrier) TryFinish() bool {
 	if b.finished || !b.Complete() {
 		return false
