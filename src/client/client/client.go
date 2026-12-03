@@ -23,6 +23,18 @@ import (
 // directorio del OutputDir donde se guardan las imagenes de Q2
 const q2ImagesDir = "q2_images"
 
+// nombre del csv de cada query en el OutputDir: q1.csv, q2.csv, ...
+const resultFileFormat = "q%d.csv"
+
+// extension de los archivos de entrada que se mandan al gateway
+const parquetExt = ".parquet"
+
+// permisos de los directorios y archivos que crea el cliente
+const (
+	dirPerm  = 0o755
+	filePerm = 0o644
+)
+
 const (
 	connectionAttempts        = 10
 	connectionAttemptsDelayMs = 500
@@ -110,17 +122,17 @@ var queries = []external.Query{external.Q1, external.Q2, external.Q3, external.Q
 
 // le llegan los results del gateway
 func (client *Client) receiveResults() error {
-	if err := os.MkdirAll(client.config.OutputDir, 0o755); err != nil {
+	if err := os.MkdirAll(client.config.OutputDir, dirPerm); err != nil {
 		return err
 	}
 	// las imagenes de Q2 van a un directorio aparte, en el csv solo queda la ruta
 	imagesDir := filepath.Join(client.config.OutputDir, q2ImagesDir)
-	if err := os.MkdirAll(imagesDir, 0o755); err != nil {
+	if err := os.MkdirAll(imagesDir, dirPerm); err != nil {
 		return err
 	}
 	outputs := make(map[external.Query]*csv.Writer, len(queries))
 	for _, query := range queries {
-		file, err := os.Create(filepath.Join(client.config.OutputDir, fmt.Sprintf("q%d.csv", query)))
+		file, err := os.Create(filepath.Join(client.config.OutputDir, fmt.Sprintf(resultFileFormat, query)))
 		if err != nil {
 			return err
 		}
@@ -196,7 +208,7 @@ func (client *Client) writeQ2Result(fields []string, imagesDir string, out *csv.
 	path := ""
 	if len(imageBytes) > 0 {
 		fileName := fmt.Sprintf("%08x%s", crc32.ChecksumIEEE([]byte(url)), imageExtension(imageBytes))
-		if err := os.WriteFile(filepath.Join(imagesDir, fileName), imageBytes, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(imagesDir, fileName), imageBytes, filePerm); err != nil {
 			return err
 		}
 		path = filepath.Join(q2ImagesDir, fileName)
@@ -311,7 +323,7 @@ func parquetFiles(dir string) ([]string, error) {
 	}
 	var files []string
 	for _, entry := range entries {
-		if !entry.IsDir() && filepath.Ext(entry.Name()) == ".parquet" {
+		if !entry.IsDir() && filepath.Ext(entry.Name()) == parquetExt {
 			files = append(files, filepath.Join(dir, entry.Name()))
 		}
 	}

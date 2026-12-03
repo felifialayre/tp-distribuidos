@@ -111,7 +111,7 @@ func (w *WAL) snapshot() error {
 
 // removeOldWals borra los wal.<n> que no son el actual
 func (w *WAL) removeOldWals() error {
-	paths, err := filepath.Glob(filepath.Join(w.dir, "wal.*"))
+	paths, err := filepath.Glob(filepath.Join(w.dir, walFilePrefix+"*"))
 	if err != nil {
 		return err
 	}

@@ -18,6 +18,15 @@ const (
 	restoreReadBufSize = 64 * units.KiB // en el restore lee de a bloques y no entrada por entrada
 )
 
+// los wal se llaman wal.<generacion>. El prefijo lo usan tambien los que buscan los wal viejos para borrarlos
+const walFilePrefix = "wal."
+
+// permisos de los directorios y archivos que el wal crea en disco
+const (
+	dirPerm  = 0o755
+	filePerm = 0o644
+)
+
 // WAL es un log en disco donde solo se agrega al final. Cada entrada va como [largo][crc32][datos]:
 // si se cae la maquina escribiendo, la ultima entrada queda cortada o con basura y Restore la descarta.
 // En el directorio estan el snapshot (si hay) y wal.<gen>, con las entradas posteriores al snapshot
@@ -33,7 +42,7 @@ type WAL struct {
 // OpenAndRestore carga el snapshot (si hay) y reaplica con apply las entradas del wal que vienen despues.
 // Es lo que hace cada nodo al arrancar, antes de consumir. snapshots puede ser nil: el wal crece sin techo
 func OpenAndRestore(dir string, apply func([]byte) error, snapshots *Snapshots) (*WAL, error) {
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(dir, dirPerm); err != nil {
 		return nil, err
 	}
 	w := &WAL{dir: dir, snapshots: snapshots}
@@ -66,7 +75,7 @@ func openFile(path string) (*os.File, error) {
 	// O_RDWR: Abrir para leer y escribir
 	// O_CREATE: Si el archivo no existe lo crea
 	// O_APPEND: cada write va al final, aunque Restore haya truncado o movido el offset para leer
-	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0644)
+	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_APPEND, filePerm)
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +88,7 @@ func openFile(path string) (*os.File, error) {
 }
 
 func (w *WAL) walPath(gen uint64) string {
-	return filepath.Join(w.dir, fmt.Sprintf("wal.%d", gen))
+	return filepath.Join(w.dir, fmt.Sprintf(walFilePrefix+"%d", gen))
 }
 
 // restore lee todas las entradas desde el principio y le pasa cada una a apply, que la aplica al estado en memoria
