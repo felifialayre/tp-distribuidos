@@ -6,7 +6,6 @@ import (
 	"hash/crc32"
 	"log/slog"
 	"slices"
-	"time"
 
 	"tp-distribuidos/common/barrier"
 	"tp-distribuidos/common/closed"
@@ -20,9 +19,6 @@ import (
 
 // cuantos pares palabra/cantidad van como maximo en un mensaje hacia un reducer
 const maxCountsPerMessage = 50000
-
-// Q5: el promedio se calcula con los abstracts anteriores a esta fecha
-var cutoff = time.Date(2021, time.January, 1, 0, 0, 0, 0, time.UTC)
 
 type AccumulatorConfig struct {
 	// palabras que llegan de stopwords, su key es AccumulatorPrefix + AccumulatorID
@@ -256,7 +252,7 @@ func (a *Accumulator) handleWords(words inner.Words) {
 	}
 
 	modified, err := parquetrow.ParseDate(words.DateModified)
-	if err == nil && modified.Before(cutoff) { // la fecha invalida ya la avisa q1
+	if err == nil && modified.Before(parquetrow.CutoffDate) { // la fecha invalida ya la avisa q1
 		state.partialAverage.Words += uint64(len(words.Words))
 		state.partialAverage.Abstracts++
 	}

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"hash/crc32"
 	"log/slog"
-	"time"
 
 	"tp-distribuidos/common/barrier"
 	"tp-distribuidos/common/batch"
@@ -17,9 +16,6 @@ import (
 	"tp-distribuidos/common/persistence"
 	"tp-distribuidos/common/protocol/inner"
 )
-
-// Q5: los abstracts desde esta fecha se comparan contra el promedio de los anteriores
-var cutoff = time.Date(2021, time.January, 1, 0, 0, 0, 0, time.UTC)
 
 type StopwordsConfig struct {
 	// abstracts que llegan de los filters; su key es StopwordsPrefix + StopwordsID
@@ -338,7 +334,7 @@ func (s *StopwordsFilter) handleAbstract(header inner.Header, abstract inner.Abs
 // los anteriores los suma el accumulator para el promedio
 func (s *StopwordsFilter) sendQ5(header inner.Header, abstract inner.Abstract, count int) {
 	modified, err := parquetrow.ParseDate(abstract.DateModified)
-	if err != nil || modified.Before(cutoff) {
+	if err != nil || modified.Before(parquetrow.CutoffDate) {
 		return // la fecha invalida ya la avisa q1
 	}
 	key := route(abstract.URL, s.outputAboveAverageKeys)

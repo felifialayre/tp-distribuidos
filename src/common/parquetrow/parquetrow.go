@@ -29,6 +29,11 @@ func ParseDate(s string) (time.Time, error) {
 	return time.Parse(DateLayout, s)
 }
 
+// CutoffDate es la fecha de corte de las consultas: Q1 y Q2 trabajan con los articulos modificados
+// antes de esta fecha, y Q5 compara los de esta fecha en adelante contra el promedio de los anteriores.
+// No es const porque no lo calcula en tiempo de compilacion.
+var CutoffDate = time.Date(2021, time.January, 1, 0, 0, 0, 0, time.UTC)
+
 var ParquetColumns = []string{
 	"abstract",
 	"additional_entities",
