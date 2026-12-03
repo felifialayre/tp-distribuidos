@@ -12,23 +12,23 @@ import (
 
 const (
 	snapshotFile         = "snapshot"
-	snapshotHeaderSize   = 8              // [generacion del wal que sigue 8B]
-	DefaultSnapshotBytes = 32 * units.MiB // si el nodo no dice otra cosa, snapshot cada 32MB de wal
+	snapshotHeaderSize   = 8
+	DefaultSnapshotBytes = 32 * units.MiB
 )
 
 // Snapshots le dice al WAL como pasar el estado del nodo a bytes y de vuelta. Con esto el wal no
 // crece sin techo: cuando pasa de MaxBytes se guarda el estado entero y se arranca un wal vacio.
 // Los clientes que el nodo ya borro de memoria no estan en el snapshot, asi que desaparecen del disco
 type Snapshots struct {
-	Encode   func() []byte      // el estado actual en bytes
-	Load     func([]byte) error // carga en memoria un estado que devolvio Encode
-	MaxBytes int64              // 0: DefaultSnapshotBytes
+	Encode   func() []byte
+	Load     func([]byte) error
+	MaxBytes int64
 }
 
 // WriteAtomic reemplaza el archivo entero o no lo toca: siempre queda la version vieja o la nueva completa
 func WriteAtomic(path string, data []byte) error {
-	tmp := path + ".tmp"     // el rename solo es atomico dentro del mismo filesystem
-	f, err := os.Create(tmp) // si quedo un tmp de una caida anterior lo pisa
+	tmp := path + ".tmp"
+	f, err := os.Create(tmp)
 	if err != nil {
 		return err
 	}
@@ -36,7 +36,7 @@ func WriteAtomic(path string, data []byte) error {
 		f.Close()
 		return err
 	}
-	// bajar a disco el contenido antes del rename
+
 	if err := f.Sync(); err != nil {
 		f.Close()
 		return err
@@ -44,11 +44,11 @@ func WriteAtomic(path string, data []byte) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	// el rename es atomico
+
 	if err := os.Rename(tmp, path); err != nil {
 		return err
 	}
-	// sin esto el rename puede no estar en disco, y si despues se borra el wal se pierde la info
+
 	return syncDir(filepath.Dir(path))
 }
 
@@ -65,10 +65,10 @@ func ReadFile(path string) ([]byte, error) {
 func (w *WAL) loadSnapshot() error {
 	data, err := ReadFile(filepath.Join(w.dir, snapshotFile))
 	if err != nil || data == nil {
-		return err // si no hay snapshot es el primer arranque: estado vacio y wal.0
+		return err
 	}
 	if len(data) < snapshotHeaderSize {
-		return errors.New("corrupted snapshot") // no deberia pasar: se escribe con WriteAtomic
+		return errors.New("corrupted snapshot")
 	}
 	w.gen = binary.BigEndian.Uint64(data)
 	if err := w.snapshots.Load(data[snapshotHeaderSize:]); err != nil {

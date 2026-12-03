@@ -20,16 +20,10 @@ import (
 	"tp-distribuidos/common/socket"
 )
 
-// directorio del OutputDir donde se guardan las imagenes de Q2
 const q2ImagesDir = "q2_images"
-
-// nombre del csv de cada query en el OutputDir: q1.csv, q2.csv, ...
 const resultFileFormat = "q%d.csv"
-
-// extension de los archivos de entrada que se mandan al gateway
 const parquetExt = ".parquet"
 
-// permisos de los directorios y archivos que crea el cliente
 const (
 	dirPerm  = 0o755
 	filePerm = 0o644
@@ -42,7 +36,7 @@ const (
 )
 
 type ClientConfig struct {
-	GatewayAddresses []string // host:port de cada replica del gateway, se conecta a una al azar
+	GatewayAddresses []string // host:port
 	InputDir         string
 	OutputDir        string
 	BatchSize        int
@@ -100,7 +94,6 @@ func connectToServer(addresses []string) (*socket.Socket, error) {
 func (client *Client) Run() error {
 	defer client.proto.Close()
 
-	// el gateway manda los resultados a medida que los recibe, mientras el cliente todavia sube
 	received := make(chan error, 1)
 	go func() { received <- client.receiveResults() }()
 
@@ -113,15 +106,12 @@ func (client *Client) Run() error {
 
 	if err := <-received; err != nil && client.running.Load() {
 		return err
-	} //espero a que el receiver
+	}
 	return nil
 }
 
-// consultas que se esperan del gateway; cada una se escribe en su propio csv
 var queries = []external.Query{external.Q1, external.Q2, external.Q3, external.Q4, external.Q5}
 
-// openOutputs crea los directorios de salida y un csv por consulta. closeFiles cierra los archivos
-// abiertos y hay que llamarla cuando se terminen de escribir; si openOutputs falla ya los cerro.
 func (client *Client) openOutputs() (outputs map[external.Query]*csv.Writer, imagesDir string, closeFiles func(), err error) {
 	files := make([]*os.File, 0, len(queries))
 	closeFiles = func() {
@@ -138,7 +128,7 @@ func (client *Client) openOutputs() (outputs map[external.Query]*csv.Writer, ima
 	if err = os.MkdirAll(client.config.OutputDir, dirPerm); err != nil {
 		return nil, "", nil, err
 	}
-	// las imagenes de Q2 van a un directorio aparte, en el csv solo queda la ruta
+
 	imagesDir = filepath.Join(client.config.OutputDir, q2ImagesDir)
 	if err = os.MkdirAll(imagesDir, dirPerm); err != nil {
 		return nil, "", nil, err
@@ -152,14 +142,13 @@ func (client *Client) openOutputs() (outputs map[external.Query]*csv.Writer, ima
 		files = append(files, file)
 		outputs[query] = csv.NewWriter(file)
 	}
-	// q2 lleva header porque sus columnas tienen significado y se navega a mano
+
 	if err = outputs[external.Q2].Write([]string{"name", "url", "path"}); err != nil {
 		return nil, "", nil, err
 	}
 	return outputs, imagesDir, closeFiles, nil
 }
 
-// le llegan los results del gateway
 func (client *Client) receiveResults() error {
 	outputs, imagesDir, closeFiles, err := client.openOutputs()
 	if err != nil {
@@ -209,7 +198,7 @@ func (client *Client) receiveResults() error {
 			if err := output.Error(); err != nil {
 				return err
 			}
-			delete(outputs, query) // esta query ya termino
+			delete(outputs, query)
 			slog.Info("Query finished", "query", query)
 		default:
 			return fmt.Errorf("unexpected message type %d", msgType)
@@ -220,8 +209,6 @@ func (client *Client) receiveResults() error {
 	return nil
 }
 
-// writeQ2Result guarda la imagen (si la hay) en imagesDir y escribe una fila
-// name,url,path en el csv. Si el articulo no tenia imagen, path queda vacio.
 func (client *Client) writeQ2Result(fields []string, imagesDir string, out *csv.Writer) error {
 	if len(fields) != 3 {
 		return fmt.Errorf("q2 result expects 3 fields, got %d", len(fields))
@@ -239,9 +226,6 @@ func (client *Client) writeQ2Result(fields []string, imagesDir string, out *csv.
 	return out.Write([]string{name, url, path})
 }
 
-// imageExtension adivina la extension a partir del contenido, no es necesario
-// pero usa un algoritmo q lee los primeros bytes y predice. Sirve para conservar
-// gifs por ejemplo si es q hay.
 func imageExtension(data []byte) string {
 	switch http.DetectContentType(data) {
 	case "image/jpeg":
@@ -262,7 +246,6 @@ func (client *Client) Shutdown() {
 	client.proto.Close()
 }
 
-// manda las filas de todos los parquet del directorio, en batches, y al final el EndOfRecords
 func (client *Client) sendParquet() error {
 	files, err := parquetFiles(client.config.InputDir)
 	if err != nil {

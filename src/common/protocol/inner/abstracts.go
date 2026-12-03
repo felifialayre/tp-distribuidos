@@ -5,8 +5,6 @@ import (
 	"io"
 )
 
-// filter/splitter -> filter de stopwords
-
 // Abstract es lo que necesitan Q3, Q4 y Q5 de cada articulo
 type Abstract struct {
 	URL          string
@@ -43,7 +41,6 @@ func EncodeAbstracts(batch []ClientAbstract) []byte {
 	return msg
 }
 
-// ClientAbstractSize es lo que ocupa un abstract encodeado, sirve para cortar los batches por tamano
 func ClientAbstractSize(a ClientAbstract) int {
 	size := itemHeaderSize(a.Header)
 	for _, field := range a.Abstract.fields() {
