@@ -5,13 +5,15 @@ import (
 	"errors"
 	"io"
 	"time"
+
+	"tp-distribuidos/common/units"
 )
 
 const (
 	uint32Size   = 4
 	uint64Size   = 8
-	MaxFieldSize = 64 * 1024 * 1024 // 64 MB
-	MaxRowSize   = 64 * 1024 * 1024 // 64 MB
+	MaxFieldSize = 64 * units.MiB
+	MaxRowSize   = 64 * units.MiB
 )
 
 var (

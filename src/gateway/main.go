@@ -8,11 +8,12 @@ import (
 
 	"tp-distribuidos/common/envconfig"
 	"tp-distribuidos/common/healthcheck"
+	"tp-distribuidos/common/units"
 	"tp-distribuidos/gateway/gateway"
 )
 
 // tamano a partir del cual el gateway manda un batch de resultados al cliente
-const _DEFAULT_RESULT_BATCH_SIZE = 1024 * 1024
+const _DEFAULT_RESULT_BATCH_SIZE = units.MiB
 
 func loadConfig() (gateway.GatewayConfig, error) {
 	var env envconfig.Reader

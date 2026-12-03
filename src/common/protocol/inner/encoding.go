@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"math"
+
+	"tp-distribuidos/common/units"
 )
 
 // tamaños del formato binario, en bytes
@@ -38,7 +40,7 @@ const (
 	minWordCountSize       = stringPrefixSize + uint32Size
 )
 
-const maxStringSize = 64 * 1024 * 1024 // 64 MB
+const maxStringSize = 64 * units.MiB
 
 var ErrStringTooLarge = errors.New("inner: string too large")
 

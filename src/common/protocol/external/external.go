@@ -5,6 +5,7 @@ import (
 	"errors"
 	"tp-distribuidos/common/parquetrow"
 	"tp-distribuidos/common/socket"
+	"tp-distribuidos/common/units"
 )
 
 type MsgType uint32
@@ -30,10 +31,10 @@ const (
 const (
 	uint32Size   = 4
 	MaxBatchRows = 100000
-	MaxBatchSize = 256 * 1024 * 1024 // 256 MB
+	MaxBatchSize = 256 * units.MiB
 
 	// tope de un batch de resultados (gateway -> cliente)
-	MaxResultBatchSize = 256 * 1024 * 1024 // 256 MB
+	MaxResultBatchSize = 256 * units.MiB
 	maxResultFields    = 64
 )
 

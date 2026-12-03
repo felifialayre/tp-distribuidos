@@ -9,11 +9,13 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+
+	"tp-distribuidos/common/units"
 )
 
 const (
-	walHeaderSize      = 8         // [largo 4B][crc32 4B]
-	restoreReadBufSize = 64 * 1024 // en el restore lee de a bloques y no entrada por entrada
+	walHeaderSize      = 8              // [largo 4B][crc32 4B]
+	restoreReadBufSize = 64 * units.KiB // en el restore lee de a bloques y no entrada por entrada
 )
 
 // WAL es un log en disco donde solo se agrega al final. Cada entrada va como [largo][crc32][datos]:

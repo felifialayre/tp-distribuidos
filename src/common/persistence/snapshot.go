@@ -6,12 +6,14 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+
+	"tp-distribuidos/common/units"
 )
 
 const (
 	snapshotFile         = "snapshot"
-	snapshotHeaderSize   = 8        // [generacion del wal que sigue 8B]
-	DefaultSnapshotBytes = 32 << 20 // si el nodo no dice otra cosa, snapshot cada 32MB de wal
+	snapshotHeaderSize   = 8              // [generacion del wal que sigue 8B]
+	DefaultSnapshotBytes = 32 * units.MiB // si el nodo no dice otra cosa, snapshot cada 32MB de wal
 )
 
 // Snapshots le dice al WAL como pasar el estado del nodo a bytes y de vuelta. Con esto el wal no
