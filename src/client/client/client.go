@@ -120,29 +120,52 @@ func (client *Client) Run() error {
 // consultas que se esperan del gateway; cada una se escribe en su propio csv
 var queries = []external.Query{external.Q1, external.Q2, external.Q3, external.Q4, external.Q5}
 
-// le llegan los results del gateway
-func (client *Client) receiveResults() error {
-	if err := os.MkdirAll(client.config.OutputDir, dirPerm); err != nil {
-		return err
+// openOutputs crea los directorios de salida y un csv por consulta. closeFiles cierra los archivos
+// abiertos y hay que llamarla cuando se terminen de escribir; si openOutputs falla ya los cerro.
+func (client *Client) openOutputs() (outputs map[external.Query]*csv.Writer, imagesDir string, closeFiles func(), err error) {
+	files := make([]*os.File, 0, len(queries))
+	closeFiles = func() {
+		for _, file := range files {
+			file.Close()
+		}
+	}
+	defer func() {
+		if err != nil {
+			closeFiles()
+		}
+	}()
+
+	if err = os.MkdirAll(client.config.OutputDir, dirPerm); err != nil {
+		return nil, "", nil, err
 	}
 	// las imagenes de Q2 van a un directorio aparte, en el csv solo queda la ruta
-	imagesDir := filepath.Join(client.config.OutputDir, q2ImagesDir)
-	if err := os.MkdirAll(imagesDir, dirPerm); err != nil {
-		return err
+	imagesDir = filepath.Join(client.config.OutputDir, q2ImagesDir)
+	if err = os.MkdirAll(imagesDir, dirPerm); err != nil {
+		return nil, "", nil, err
 	}
-	outputs := make(map[external.Query]*csv.Writer, len(queries))
+	outputs = make(map[external.Query]*csv.Writer, len(queries))
 	for _, query := range queries {
 		file, err := os.Create(filepath.Join(client.config.OutputDir, fmt.Sprintf(resultFileFormat, query)))
 		if err != nil {
-			return err
+			return nil, "", nil, err
 		}
-		defer file.Close()
+		files = append(files, file)
 		outputs[query] = csv.NewWriter(file)
 	}
 	// q2 lleva header porque sus columnas tienen significado y se navega a mano
-	if err := outputs[external.Q2].Write([]string{"name", "url", "path"}); err != nil {
+	if err = outputs[external.Q2].Write([]string{"name", "url", "path"}); err != nil {
+		return nil, "", nil, err
+	}
+	return outputs, imagesDir, closeFiles, nil
+}
+
+// le llegan los results del gateway
+func (client *Client) receiveResults() error {
+	outputs, imagesDir, closeFiles, err := client.openOutputs()
+	if err != nil {
 		return err
 	}
+	defer closeFiles()
 
 	rows, batches := 0, 0
 	for len(outputs) > 0 {
