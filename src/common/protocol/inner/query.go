@@ -21,23 +21,29 @@ func EncodeEndOfResults(h Header, q Query, sender int) []byte {
 	return appendUint32(msg, uint32(sender))
 }
 
-func DecodeEndOfResults(data []byte) (Header, Query, int, error) {
+type EndOfResults struct {
+	Header Header
+	Query  Query
+	Sender int
+}
+
+func DecodeEndOfResults(data []byte) (EndOfResults, error) {
 	r := bytes.NewReader(data)
 
 	h, err := readHeader(r, OpEndOfResults)
 	if err != nil {
-		return Header{}, 0, 0, err
+		return EndOfResults{}, err
 	}
 	q, err := r.ReadByte()
 	if err != nil {
-		return Header{}, 0, 0, io.ErrUnexpectedEOF
+		return EndOfResults{}, io.ErrUnexpectedEOF
 	}
 	sender, err := readUint32(r)
 	if err != nil {
-		return Header{}, 0, 0, err
+		return EndOfResults{}, err
 	}
 	if r.Len() != 0 {
-		return Header{}, 0, 0, io.ErrShortBuffer
+		return EndOfResults{}, io.ErrShortBuffer
 	}
-	return h, Query(q), int(sender), nil
+	return EndOfResults{Header: h, Query: Query(q), Sender: int(sender)}, nil
 }

@@ -97,29 +97,36 @@ func EncodeWordCounts(h Header, counts []WordCount, sender, chunk int) []byte {
 	return appendCounts(msg, counts)
 }
 
-func DecodeWordCounts(data []byte) (Header, []WordCount, int, int, error) {
+type WordCounts struct {
+	Header Header
+	Counts []WordCount
+	Sender int
+	Chunk  int
+}
+
+func DecodeWordCounts(data []byte) (WordCounts, error) {
 	r := bytes.NewReader(data)
 
 	h, err := readHeader(r, OpWordCounts)
 	if err != nil {
-		return Header{}, nil, 0, 0, err
+		return WordCounts{}, err
 	}
 	sender, err := readUint32(r)
 	if err != nil {
-		return Header{}, nil, 0, 0, err
+		return WordCounts{}, err
 	}
 	chunk, err := readUint32(r)
 	if err != nil {
-		return Header{}, nil, 0, 0, err
+		return WordCounts{}, err
 	}
 	counts, err := readCounts(r)
 	if err != nil {
-		return Header{}, nil, 0, 0, err
+		return WordCounts{}, err
 	}
 	if r.Len() != 0 {
-		return Header{}, nil, 0, 0, io.ErrShortBuffer
+		return WordCounts{}, io.ErrShortBuffer
 	}
-	return h, counts, int(sender), int(chunk), nil
+	return WordCounts{Header: h, Counts: counts, Sender: int(sender), Chunk: int(chunk)}, nil
 }
 
 func appendCounts(msg []byte, counts []WordCount) []byte {

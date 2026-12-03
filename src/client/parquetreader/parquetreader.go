@@ -68,67 +68,17 @@ func (r *Reader) Next() (*parquetrow.ParquetRow, error) {
 	if err := r.reader.Read(&record); err != nil {
 		return nil, err
 	}
+	return decodeRow(record)
+}
 
-	var firstErr error
-
-	// devuelve la columna como string
-	text := func(name string) string {
-		value, err := toString(record[name])
-		if err != nil && firstErr == nil {
-			firstErr = fmt.Errorf("parquetreader: column %q: %w", name, err)
-		}
-		return value
-	}
-
-	// para columnas que son grupo, devuelve un map con los campos de adentro
-	group := func(name string) map[string]any {
-		fields, _ := record[name].(map[string]any) // nil si la columna es nula
-		return fields
-	}
-
-	// devuelve un campo dentro de un grupo
-	groupText := func(name, field string) string {
-		value, err := toString(group(name)[field])
-		if err != nil && firstErr == nil {
-			firstErr = fmt.Errorf("parquetreader: column %q.%q: %w", name, field, err)
-		}
-		return value
-	}
-
-	// lo mismo que groupText pero para enteros (dentro de grupos)
-	groupInt := func(name, field string) int64 {
-		switch v := group(name)[field].(type) {
-		case nil:
-			return 0
-		case int64:
-			return v
-		default:
-			if firstErr == nil {
-				firstErr = fmt.Errorf("parquetreader: column %q.%q: unexpected type %T", name, field, v)
-			}
-			return 0
-		}
-	}
-
-	// date convierte un TIMESTAMP en milisegundos al formato de parquetrow
-	date := func(name string) string {
-		switch v := record[name].(type) {
-		case nil:
-			return ""
-		case int64:
-			return time.UnixMilli(v).UTC().Format(parquetrow.DateLayout)
-		default:
-			if firstErr == nil {
-				firstErr = fmt.Errorf("parquetreader: column %q: unexpected type %T", name, v)
-			}
-			return ""
-		}
-	}
+// decodeRow arma la fila a partir del registro leido del parquet
+func decodeRow(record map[string]any) (*parquetrow.ParquetRow, error) {
+	d := &rowDecoder{record: record}
 
 	// sections ya viene como texto JSON en el parquet
-	sections, err := parseSections(text("sections"))
-	if err != nil && firstErr == nil {
-		firstErr = fmt.Errorf("parquetreader: column \"sections\": %w", err)
+	sections, err := parseSections(d.text("sections"))
+	if err != nil {
+		d.fail(fmt.Errorf("parquetreader: column \"sections\": %w", err))
 	}
 
 	identifier, ok := record["identifier"].(int64)
@@ -137,34 +87,93 @@ func (r *Reader) Next() (*parquetrow.ParquetRow, error) {
 	}
 
 	row := &parquetrow.ParquetRow{
-		Abstract:           text("abstract"),
-		AdditionalEntities: text("additional_entities"),
-		DateCreated:        date("date_created"),
-		DateModified:       date("date_modified"),
-		Description:        text("description"),
-		Event:              text("event"),
+		Abstract:           d.text("abstract"),
+		AdditionalEntities: d.text("additional_entities"),
+		DateCreated:        d.date("date_created"),
+		DateModified:       d.date("date_modified"),
+		Description:        d.text("description"),
+		Event:              d.text("event"),
 		Identifier:         identifier,
 		Image: parquetrow.Image{
-			ContentURL: groupText("image", "content_url"),
-			Height:     groupInt("image", "height"),
-			Width:      groupInt("image", "width"),
+			ContentURL: d.groupText("image", "content_url"),
+			Height:     d.groupInt("image", "height"),
+			Width:      d.groupInt("image", "width"),
 		},
-		InLanguage: parquetrow.Language{Identifier: groupText("in_language", "identifier")},
-		Infoboxes:  text("infoboxes"),
-		IsPartOf:   text("is_part_of"),
-		License:    text("license"),
-		MainEntity: text("main_entity"),
-		Name:       text("name"),
-		References: text("references"),
+		InLanguage: parquetrow.Language{Identifier: d.groupText("in_language", "identifier")},
+		Infoboxes:  d.text("infoboxes"),
+		IsPartOf:   d.text("is_part_of"),
+		License:    d.text("license"),
+		MainEntity: d.text("main_entity"),
+		Name:       d.text("name"),
+		References: d.text("references"),
 		Sections:   sections,
-		Tables:     text("tables"),
-		URL:        text("url"),
-		Version:    text("version"),
+		Tables:     d.text("tables"),
+		URL:        d.text("url"),
+		Version:    d.text("version"),
 	}
-	if firstErr != nil {
-		return nil, firstErr
+	if d.firstErr != nil {
+		return nil, d.firstErr
 	}
 	return row, nil
+}
+
+// rowDecoder lee columnas de un registro. Guarda el primer error y desde ahi devuelve valores cero,
+// asi armar la fila no necesita chequear el error de cada columna.
+type rowDecoder struct {
+	record   map[string]any
+	firstErr error
+}
+
+func (d *rowDecoder) fail(err error) {
+	if d.firstErr == nil {
+		d.firstErr = err
+	}
+}
+
+func (d *rowDecoder) text(name string) string {
+	value, err := toString(d.record[name])
+	if err != nil {
+		d.fail(fmt.Errorf("parquetreader: column %q: %w", name, err))
+	}
+	return value
+}
+
+// group devuelve los campos de una columna que es grupo (nil si la columna es nula)
+func (d *rowDecoder) group(name string) map[string]any {
+	fields, _ := d.record[name].(map[string]any)
+	return fields
+}
+
+func (d *rowDecoder) groupText(name, field string) string {
+	value, err := toString(d.group(name)[field])
+	if err != nil {
+		d.fail(fmt.Errorf("parquetreader: column %q.%q: %w", name, field, err))
+	}
+	return value
+}
+
+func (d *rowDecoder) groupInt(name, field string) int64 {
+	switch v := d.group(name)[field].(type) {
+	case nil:
+		return 0
+	case int64:
+		return v
+	default:
+		d.fail(fmt.Errorf("parquetreader: column %q.%q: unexpected type %T", name, field, v))
+		return 0
+	}
+}
+
+func (d *rowDecoder) date(name string) string {
+	switch v := d.record[name].(type) {
+	case nil:
+		return ""
+	case int64:
+		return time.UnixMilli(v).UTC().Format(parquetrow.DateLayout)
+	default:
+		d.fail(fmt.Errorf("parquetreader: column %q: unexpected type %T", name, v))
+		return ""
+	}
 }
 
 func (r *Reader) Close() error {

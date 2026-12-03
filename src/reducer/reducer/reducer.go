@@ -190,11 +190,11 @@ func (r *Reducer) apply(data []byte) ([]output, error) {
 
 	switch op {
 	case inner.OpWordCounts:
-		header, counts, sender, chunk, err := inner.DecodeWordCounts(data)
+		msg, err := inner.DecodeWordCounts(data)
 		if err != nil {
 			return nil, err
 		}
-		r.handleWordCounts(header, counts, sender, chunk)
+		r.handleWordCounts(msg.Header, msg.Counts, msg.Sender, msg.Chunk)
 		return nil, nil
 	case inner.OpEndOfRecords:
 		header, sender, err := inner.DecodeEndOfRecords(data)

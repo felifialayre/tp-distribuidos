@@ -177,11 +177,11 @@ func (s *Sorter) apply(data []byte) ([]output, error) {
 
 	switch op {
 	case inner.OpWordCounts:
-		header, counts, sender, _, err := inner.DecodeWordCounts(data)
+		msg, err := inner.DecodeWordCounts(data)
 		if err != nil {
 			return nil, err
 		}
-		s.handleWordCounts(header, counts, sender)
+		s.handleWordCounts(msg.Header, msg.Counts, msg.Sender)
 		return nil, nil
 	case inner.OpEndOfRecords:
 		header, sender, err := inner.DecodeEndOfRecords(data)

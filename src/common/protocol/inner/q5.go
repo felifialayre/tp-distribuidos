@@ -85,40 +85,47 @@ func EncodeQ5Result(h Header, articles []Q5Article, sender, chunk int) []byte {
 	return msg
 }
 
-func DecodeQ5Result(data []byte) (Header, []Q5Article, int, int, error) {
+type Q5Result struct {
+	Header   Header
+	Articles []Q5Article
+	Sender   int
+	Chunk    int
+}
+
+func DecodeQ5Result(data []byte) (Q5Result, error) {
 	r := bytes.NewReader(data)
 
 	h, err := readHeader(r, OpQ5Result)
 	if err != nil {
-		return Header{}, nil, 0, 0, err
+		return Q5Result{}, err
 	}
 	sender, err := readUint32(r)
 	if err != nil {
-		return Header{}, nil, 0, 0, err
+		return Q5Result{}, err
 	}
 	chunk, err := readUint32(r)
 	if err != nil {
-		return Header{}, nil, 0, 0, err
+		return Q5Result{}, err
 	}
 	n, err := readUint32(r)
 	if err != nil {
-		return Header{}, nil, 0, 0, err
+		return Q5Result{}, err
 	}
 	if int64(n)*minQ5ArticleSize > int64(r.Len()) {
-		return Header{}, nil, 0, 0, io.ErrUnexpectedEOF
+		return Q5Result{}, io.ErrUnexpectedEOF
 	}
 	articles := make([]Q5Article, 0, n)
 	for range n {
 		a, err := readQ5Article(r)
 		if err != nil {
-			return Header{}, nil, 0, 0, err
+			return Q5Result{}, err
 		}
 		articles = append(articles, a)
 	}
 	if r.Len() != 0 {
-		return Header{}, nil, 0, 0, io.ErrShortBuffer
+		return Q5Result{}, io.ErrShortBuffer
 	}
-	return h, articles, int(sender), int(chunk), nil
+	return Q5Result{Header: h, Articles: articles, Sender: int(sender), Chunk: int(chunk)}, nil
 }
 
 func readQ5Article(r *bytes.Reader) (Q5Article, error) {

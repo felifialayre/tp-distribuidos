@@ -182,11 +182,11 @@ func (j *JoinAverage) apply(data []byte) ([]byte, error) {
 	}
 	switch op {
 	case inner.OpPartialAverage:
-		header, partial, sender, err := inner.DecodePartialAverage(data)
+		msg, err := inner.DecodePartialAverage(data)
 		if err != nil {
 			return nil, err
 		}
-		return j.handlePartialAverage(header, partial, sender), nil
+		return j.handlePartialAverage(msg.Header, msg.Partial, msg.Sender), nil
 	case inner.OpClientDisconnect:
 		header, err := inner.DecodeClientDisconnect(data)
 		if err != nil {

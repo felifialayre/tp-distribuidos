@@ -20,29 +20,35 @@ func EncodePartialAverage(h Header, p PartialAverage, sender int) []byte {
 	return appendUint32(msg, uint32(sender))
 }
 
-func DecodePartialAverage(data []byte) (Header, PartialAverage, int, error) {
+type ClientPartialAverage struct {
+	Header  Header
+	Partial PartialAverage
+	Sender  int
+}
+
+func DecodePartialAverage(data []byte) (ClientPartialAverage, error) {
 	r := bytes.NewReader(data)
 
 	h, err := readHeader(r, OpPartialAverage)
 	if err != nil {
-		return Header{}, PartialAverage{}, 0, err
+		return ClientPartialAverage{}, err
 	}
 	words, err := readUint64(r)
 	if err != nil {
-		return Header{}, PartialAverage{}, 0, err
+		return ClientPartialAverage{}, err
 	}
 	abstracts, err := readUint64(r)
 	if err != nil {
-		return Header{}, PartialAverage{}, 0, err
+		return ClientPartialAverage{}, err
 	}
 	sender, err := readUint32(r)
 	if err != nil {
-		return Header{}, PartialAverage{}, 0, err
+		return ClientPartialAverage{}, err
 	}
 	if r.Len() != 0 {
-		return Header{}, PartialAverage{}, 0, io.ErrShortBuffer
+		return ClientPartialAverage{}, io.ErrShortBuffer
 	}
-	return h, PartialAverage{Words: words, Abstracts: abstracts}, int(sender), nil
+	return ClientPartialAverage{Header: h, Partial: PartialAverage{Words: words, Abstracts: abstracts}, Sender: int(sender)}, nil
 }
 
 // Average es el promedio de palabras de los abstracts anteriores a 2021
