@@ -10,6 +10,12 @@ import (
 	"time"
 )
 
+// la velocidad de red se mide en megabits decimales por segundo (1 Mbps = 1.000.000 bits/s)
+const (
+	bitsPerMegabit = 1e6
+	bitsPerByte    = 8
+)
+
 // backoff entre reintentos: base * 2^(intento-1) (acotado a maxBackoff)
 const (
 	baseBackoff = 500 * time.Millisecond
@@ -35,7 +41,7 @@ func NewFetcher(userAgent string, timeout time.Duration, maxRetries int, maxMbps
 		maxRetries: maxRetries,
 	}
 	if maxMbps > 0 {
-		fetcher.limiter = &rateLimiter{bytesPerSecond: float64(maxMbps) * 1e6 / 8}
+		fetcher.limiter = &rateLimiter{bytesPerSecond: float64(maxMbps) * bitsPerMegabit / bitsPerByte}
 	}
 	return fetcher
 }

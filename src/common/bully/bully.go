@@ -19,6 +19,12 @@ const (
 	msgCoordinator = "COORDINATOR"
 )
 
+const network = "udp"
+
+// tamaño del buffer donde se lee cada mensaje. Los mensajes son cortos ("COORDINATOR 12"); si llegara
+// uno mas largo se trunca y no se entiende, asi que se descarta
+const maxMessageSize = 64
+
 type Peer struct {
 	ID   int
 	Host string
@@ -57,7 +63,7 @@ type Bully struct {
 }
 
 func New(config BullyConfig, onLead, onFollow func()) (*Bully, error) {
-	conn, err := net.ListenPacket("udp", fmt.Sprintf(":%d", config.Port))
+	conn, err := net.ListenPacket(network, fmt.Sprintf(":%d", config.Port))
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +190,7 @@ func (b *Bully) setLeader(id int) {
 }
 
 func (b *Bully) listen() {
-	buf := make([]byte, 64)
+	buf := make([]byte, maxMessageSize)
 	for {
 		n, _, err := b.conn.ReadFrom(buf)
 		if err != nil {
@@ -255,7 +261,7 @@ func (b *Bully) hostOf(id int) string {
 }
 
 func (b *Bully) send(p Peer, kind string) {
-	addr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(p.Host, strconv.Itoa(b.config.Port)))
+	addr, err := net.ResolveUDPAddr(network, net.JoinHostPort(p.Host, strconv.Itoa(b.config.Port)))
 	if err != nil {
 		return
 	}
