@@ -10,6 +10,7 @@ import (
 	"tp-distribuidos/common/closed"
 	"tp-distribuidos/common/codec"
 	"tp-distribuidos/common/dedup"
+	"tp-distribuidos/common/logmsg"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/persistence"
 	"tp-distribuidos/common/protocol/inner"
@@ -152,7 +153,7 @@ func (r *Reducer) callback(msg middleware.Message, ack func(), nack func()) {
 	data := []byte(msg.Body)
 	outputs, err := r.apply(data)
 	if err != nil {
-		slog.Error("Handling message", "err", err)
+		slog.Error(logmsg.HandlingMessage, "err", err)
 		nack()
 		return
 	}
@@ -189,11 +190,11 @@ func (r *Reducer) apply(data []byte) ([]output, error) {
 
 	switch op {
 	case inner.OpWordCounts:
-		header, counts, sender, chunk, err := inner.DecodeWordCounts(data)
+		msg, err := inner.DecodeWordCounts(data)
 		if err != nil {
 			return nil, err
 		}
-		r.handleWordCounts(header, counts, sender, chunk)
+		r.handleWordCounts(msg.Header, msg.Counts, msg.Sender, msg.Chunk)
 		return nil, nil
 	case inner.OpEndOfRecords:
 		header, sender, err := inner.DecodeEndOfRecords(data)
@@ -214,7 +215,7 @@ func (r *Reducer) apply(data []byte) ([]output, error) {
 
 func (r *Reducer) handleWordCounts(header inner.Header, counts []inner.WordCount, sender, chunk int) {
 	if r.closed.Has(header.ClientID) {
-		slog.Warn("Discarded, client already closed", "client", header.ClientID, "type", "wordCounts", "counts", len(counts))
+		slog.Warn(logmsg.DiscardedClientClosed, "client", header.ClientID, "type", "wordCounts", "counts", len(counts))
 		return // el cliente ya cerro, conteos repetidos de un accumulator que se cayo y volvio
 	}
 	state := r.client(header.ClientID)
@@ -276,7 +277,7 @@ func (r *Reducer) handleClientDisconnect(header inner.Header) []output {
 	if hadState {
 		words = len(state.counts)
 	}
-	slog.Info("Client disconnected, deleting its state", "client", header.ClientID, "had_state", hadState, "words", words)
+	slog.Info(logmsg.ClientDisconnected, "client", header.ClientID, "had_state", hadState, "words", words)
 	delete(r.clients, header.ClientID)
 	r.closed.Add(header.ClientID)
 

@@ -6,15 +6,11 @@ import (
 	"hash/crc32"
 	"log/slog"
 	"strings"
-	"time"
 	"tp-distribuidos/common/batch"
 	"tp-distribuidos/common/middleware"
-	"tp-distribuidos/common/parquet_row"
+	"tp-distribuidos/common/parquetrow"
 	"tp-distribuidos/common/protocol/inner"
 )
-
-// condicion fecha q1 y q2
-var cutoff = time.Date(2021, time.January, 1, 0, 0, 0, 0, time.UTC)
 
 type FilterConfig struct {
 	// filas que llegan del gateway; su key es FilterPrefix + FilterID
@@ -223,12 +219,12 @@ func (f *Filter) q1(header inner.Header, row inner.Record) {
 	if row.InLanguage != "en" {
 		return
 	}
-	modified, err := parquet_row.ParseDate(row.DateModified)
+	modified, err := parquetrow.ParseDate(row.DateModified)
 	if err != nil {
 		slog.Warn("Invalid date_modified", "client", header.ClientID, "url", row.URL, "err", err)
 		return // la fila se descarta, no es un error del mensaje
 	}
-	if !modified.Before(cutoff) {
+	if !modified.Before(parquetrow.CutoffDate) {
 		return
 	}
 
@@ -237,14 +233,13 @@ func (f *Filter) q1(header inner.Header, row inner.Record) {
 }
 
 func (f *Filter) q2(header inner.Header, row inner.Record) error {
-	modified, err := parquet_row.ParseDate(row.DateModified)
-	if err != nil || !modified.Before(cutoff) { // la fecha invalida ya la avisa q1
+	modified, err := parquetrow.ParseDate(row.DateModified)
+	if err != nil || !modified.Before(parquetrow.CutoffDate) { // la fecha invalida ya la avisa q1
 		return nil
 	}
 	if !hasBiography(row.SectionNames) {
 		return nil
 	}
-
 
 	// Decidi no batchear las biografias porque el image downloader tarda un monton
 	// y puede que lo maten en el medio lo que implique mucho reintentos de lo mismo

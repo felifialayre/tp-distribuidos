@@ -54,7 +54,7 @@ func ReadOpcode(data []byte) (Opcode, error) {
 }
 
 func headerSize(h Header) int {
-	return 1 + 2*4 + len(h.ClientID) + len(h.GatewayID) + 8
+	return opcodeSize + itemHeaderSize(h)
 }
 
 func appendHeader(buf []byte, op Opcode, h Header) []byte {
@@ -92,7 +92,7 @@ func readHeader(r *bytes.Reader, expected Opcode) (Header, error) {
 // en los mensajes en batch cada item lleva su header, sin el opcode (va uno solo al principio)
 
 func itemHeaderSize(h Header) int {
-	return 2*4 + len(h.ClientID) + len(h.GatewayID) + 8
+	return 2*stringPrefixSize + len(h.ClientID) + len(h.GatewayID) + uint64Size
 }
 
 func appendItemHeader(buf []byte, h Header) []byte {
@@ -126,45 +126,4 @@ func readBatchStart(r *bytes.Reader, expected Opcode) (uint32, error) {
 		return 0, ErrUnexpectedOpcode
 	}
 	return readUint32(r)
-}
-
-// Lo usan todos los nodos para propagar el fin hacia adelante
-
-func EncodeEndOfRecords(h Header, sender int) []byte {
-	msg := appendHeader(make([]byte, 0, headerSize(h)+4), OpEndOfRecords, h)
-	return appendUint32(msg, uint32(sender))
-}
-
-func DecodeEndOfRecords(data []byte) (Header, int, error) {
-	r := bytes.NewReader(data)
-
-	h, err := readHeader(r, OpEndOfRecords)
-	if err != nil {
-		return Header{}, 0, err
-	}
-	sender, err := readUint32(r)
-	if err != nil {
-		return Header{}, 0, err
-	}
-	if r.Len() != 0 {
-		return Header{}, 0, io.ErrShortBuffer
-	}
-	return h, int(sender), nil
-}
-
-func EncodeClientDisconnect(h Header) []byte {
-	return appendHeader(make([]byte, 0, headerSize(h)), OpClientDisconnect, h)
-}
-
-func DecodeClientDisconnect(data []byte) (Header, error) {
-	r := bytes.NewReader(data)
-
-	h, err := readHeader(r, OpClientDisconnect)
-	if err != nil {
-		return Header{}, err
-	}
-	if r.Len() != 0 {
-		return Header{}, io.ErrShortBuffer
-	}
-	return h, nil
 }

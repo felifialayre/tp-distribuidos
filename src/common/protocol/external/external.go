@@ -3,8 +3,9 @@ package external
 import (
 	"encoding/binary"
 	"errors"
-	"tp-distribuidos/common/parquet_row"
+	"tp-distribuidos/common/parquetrow"
 	"tp-distribuidos/common/socket"
+	"tp-distribuidos/common/units"
 )
 
 type MsgType uint32
@@ -30,34 +31,34 @@ const (
 const (
 	uint32Size   = 4
 	MaxBatchRows = 100000
-	MaxBatchSize = 256 * 1024 * 1024 // 256 MB
+	MaxBatchSize = 256 * units.MiB
 
 	// tope de un batch de resultados (gateway -> cliente)
-	MaxResultBatchSize = 256 * 1024 * 1024 // 256 MB
+	MaxResultBatchSize = 256 * units.MiB
 	maxResultFields    = 64
 )
 
 var (
-	ErrFieldTooLarge  = parquet_row.ErrFieldTooLarge
+	ErrFieldTooLarge  = parquetrow.ErrFieldTooLarge
 	ErrBatchTooLarge  = errors.New("external: batch too large")
 	ErrBadBatch       = errors.New("external: batch size does not match its rows")
 	ErrResultTooLarge = errors.New("external: too many result fields")
 )
 
-type ExternalProtocol struct {
+type Protocol struct {
 	socket *socket.Socket
 }
 
-func NewExternalProtocol(s *socket.Socket) *ExternalProtocol {
-	return &ExternalProtocol{socket: s}
+func NewProtocol(s *socket.Socket) *Protocol {
+	return &Protocol{socket: s}
 }
 
-func (p *ExternalProtocol) writeMsgType(msgType MsgType) error {
+func (p *Protocol) writeMsgType(msgType MsgType) error {
 	msg := binary.BigEndian.AppendUint32(nil, uint32(msgType))
 	return p.socket.Send(msg)
 }
 
-func (p *ExternalProtocol) ReadMsgType() (MsgType, error) {
+func (p *Protocol) ReadMsgType() (MsgType, error) {
 	value, err := p.readUint32()
 	if err != nil {
 		return 0, err
@@ -65,7 +66,7 @@ func (p *ExternalProtocol) ReadMsgType() (MsgType, error) {
 	return MsgType(value), nil
 }
 
-func (p *ExternalProtocol) readUint32() (uint32, error) {
+func (p *Protocol) readUint32() (uint32, error) {
 	var buf [uint32Size]byte
 	if err := p.socket.Receive(buf[:]); err != nil {
 		return 0, err
@@ -73,6 +74,6 @@ func (p *ExternalProtocol) readUint32() (uint32, error) {
 	return binary.BigEndian.Uint32(buf[:]), nil
 }
 
-func (p *ExternalProtocol) Close() error {
+func (p *Protocol) Close() error {
 	return p.socket.Close()
 }

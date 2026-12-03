@@ -253,72 +253,96 @@ func (g *Gateway) dispatchResult(data []byte) error {
 
 	switch op {
 	case inner.OpQ1Results:
-		results, err := inner.DecodeQ1Results(data)
-		if err != nil {
-			return err
-		}
-		// viene un batch de resultados, pueden ser de distintos clientes
-		for _, res := range results {
-			g.sendToClient(res.Header.ClientID, func(client *clientHandler) error {
-				return client.sendQ1Result(res.Header.Seq, res.Result.URL, res.Result.DateModified)
-			})
-		}
-		return nil
+		return g.handleQ1Results(data)
 	case inner.OpQ2Result:
-		header, result, err := inner.DecodeQ2Result(data)
-		if err != nil {
-			return err
-		}
-		g.sendToClient(header.ClientID, func(client *clientHandler) error {
-			return client.sendQ2Result(header.Seq, result)
-		})
-		return nil
+		return g.handleQ2Result(data)
 	case inner.OpQ3Results:
-		results, sender, err := inner.DecodeQ3Results(data)
-		if err != nil {
-			return err
-		}
-		// viene un batch de resultados, pueden ser de distintos clientes
-		for _, res := range results {
-			g.sendToClient(res.Header.ClientID, func(client *clientHandler) error {
-				return client.sendQ3Result(sender, res.Header.Seq, res.Result.Words)
-			})
-		}
-		return nil
+		return g.handleQ3Results(data)
 	case inner.OpQ4Result:
-		header, result, sender, err := inner.DecodeQ4Result(data)
-		if err != nil {
-			return err
-		}
-		g.sendToClient(header.ClientID, func(client *clientHandler) error {
-			return client.sendQ4Result(sender, result)
-		})
-		return nil
+		return g.handleQ4Result(data)
 	case inner.OpQ5Result:
-		header, result, sender, chunk, err := inner.DecodeQ5Result(data)
-		if err != nil {
-			return err
-		}
-		g.sendToClient(header.ClientID, func(client *clientHandler) error {
-			return client.sendQ5Result(sender, chunk, result)
-		})
-		return nil
+		return g.handleQ5Result(data)
 	case inner.OpEndOfResults:
-		header, query, sender, err := inner.DecodeEndOfResults(data)
-		if err != nil {
-			return err
-		}
-		externalQuery, err := toExternalQuery(query)
-		if err != nil {
-			return err
-		}
-		g.sendToClient(header.ClientID, func(client *clientHandler) error {
-			return client.sendEndOfResults(externalQuery, sender)
-		})
-		return nil
+		return g.handleEndOfResults(data)
 	default:
 		return inner.ErrUnexpectedOpcode
 	}
+}
+
+func (g *Gateway) handleQ1Results(data []byte) error {
+	results, err := inner.DecodeQ1Results(data)
+	if err != nil {
+		return err
+	}
+	// viene un batch de resultados, pueden ser de distintos clientes
+	for _, res := range results {
+		g.sendToClient(res.Header.ClientID, func(client *clientHandler) error {
+			return client.sendQ1Result(res.Header.Seq, res.Result.URL, res.Result.DateModified)
+		})
+	}
+	return nil
+}
+
+func (g *Gateway) handleQ2Result(data []byte) error {
+	header, result, err := inner.DecodeQ2Result(data)
+	if err != nil {
+		return err
+	}
+	g.sendToClient(header.ClientID, func(client *clientHandler) error {
+		return client.sendQ2Result(header.Seq, result)
+	})
+	return nil
+}
+
+func (g *Gateway) handleQ3Results(data []byte) error {
+	results, sender, err := inner.DecodeQ3Results(data)
+	if err != nil {
+		return err
+	}
+	// viene un batch de resultados, pueden ser de distintos clientes
+	for _, res := range results {
+		g.sendToClient(res.Header.ClientID, func(client *clientHandler) error {
+			return client.sendQ3Result(sender, res.Header.Seq, res.Result.Words)
+		})
+	}
+	return nil
+}
+
+func (g *Gateway) handleQ4Result(data []byte) error {
+	msg, err := inner.DecodeQ4Result(data)
+	if err != nil {
+		return err
+	}
+	g.sendToClient(msg.Header.ClientID, func(client *clientHandler) error {
+		return client.sendQ4Result(msg.Sender, msg.Counts)
+	})
+	return nil
+}
+
+func (g *Gateway) handleQ5Result(data []byte) error {
+	msg, err := inner.DecodeQ5Result(data)
+	if err != nil {
+		return err
+	}
+	g.sendToClient(msg.Header.ClientID, func(client *clientHandler) error {
+		return client.sendQ5Result(msg.Sender, msg.Chunk, msg.Articles)
+	})
+	return nil
+}
+
+func (g *Gateway) handleEndOfResults(data []byte) error {
+	msg, err := inner.DecodeEndOfResults(data)
+	if err != nil {
+		return err
+	}
+	query, err := toExternalQuery(msg.Query)
+	if err != nil {
+		return err
+	}
+	g.sendToClient(msg.Header.ClientID, func(client *clientHandler) error {
+		return client.sendEndOfResults(query, msg.Sender)
+	})
+	return nil
 }
 
 func (g *Gateway) sendToClient(clientID string, send func(*clientHandler) error) {

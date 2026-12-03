@@ -27,13 +27,6 @@ func (r *Reader) Int(name string) int {
 	return value
 }
 
-func (r *Reader) StringOr(name string, def string) string {
-	if value := os.Getenv(name); value != "" {
-		return value
-	}
-	return def
-}
-
 func (r *Reader) IntOr(name string, def int) int {
 	value := os.Getenv(name)
 	if value == "" {

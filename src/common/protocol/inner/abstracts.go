@@ -5,8 +5,6 @@ import (
 	"io"
 )
 
-// filter/splitter -> filter de stopwords
-
 // Abstract es lo que necesitan Q3, Q4 y Q5 de cada articulo
 type Abstract struct {
 	URL          string
@@ -32,7 +30,7 @@ type ClientAbstract struct {
 //	uint32 cantidad de abstracts
 //	por abstract: ClientID, GatewayID, uint64 Seq, URL, Lang, DateModified, Text
 func EncodeAbstracts(batch []ClientAbstract) []byte {
-	msg := append(make([]byte, 0, 5), byte(OpAbstracts))
+	msg := append(make([]byte, 0, opcodeSize+uint32Size), byte(OpAbstracts))
 	msg = appendUint32(msg, uint32(len(batch)))
 	for _, a := range batch {
 		msg = appendItemHeader(msg, a.Header)
@@ -43,11 +41,10 @@ func EncodeAbstracts(batch []ClientAbstract) []byte {
 	return msg
 }
 
-// ClientAbstractSize es lo que ocupa un abstract encodeado, sirve para cortar los batches por tamano
 func ClientAbstractSize(a ClientAbstract) int {
 	size := itemHeaderSize(a.Header)
 	for _, field := range a.Abstract.fields() {
-		size += 4 + len(*field)
+		size += stringPrefixSize + len(*field)
 	}
 	return size
 }
@@ -59,7 +56,7 @@ func DecodeAbstracts(data []byte) ([]ClientAbstract, error) {
 	if err != nil {
 		return nil, err
 	}
-	if int64(n)*36 > int64(r.Len()) { // cada abstract ocupa al menos 6 largos de 4 bytes y el Seq
+	if int64(n)*minClientAbstractSize > int64(r.Len()) {
 		return nil, io.ErrUnexpectedEOF
 	}
 	batch := make([]ClientAbstract, 0, n)

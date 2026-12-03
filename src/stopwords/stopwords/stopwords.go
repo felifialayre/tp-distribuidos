@@ -5,21 +5,18 @@ import (
 	"fmt"
 	"hash/crc32"
 	"log/slog"
-	"time"
 
 	"tp-distribuidos/common/barrier"
 	"tp-distribuidos/common/batch"
 	"tp-distribuidos/common/closed"
 	"tp-distribuidos/common/codec"
 	"tp-distribuidos/common/dedup"
+	"tp-distribuidos/common/logmsg"
 	"tp-distribuidos/common/middleware"
-	"tp-distribuidos/common/parquet_row"
+	"tp-distribuidos/common/parquetrow"
 	"tp-distribuidos/common/persistence"
 	"tp-distribuidos/common/protocol/inner"
 )
-
-// Q5: los abstracts desde esta fecha se comparan contra el promedio de los anteriores
-var cutoff = time.Date(2021, time.January, 1, 0, 0, 0, 0, time.UTC)
 
 type StopwordsConfig struct {
 	// abstracts que llegan de los filters; su key es StopwordsPrefix + StopwordsID
@@ -201,7 +198,7 @@ func (s *StopwordsFilter) callback(msg middleware.Message, ack func(), nack func
 	data := []byte(msg.Body)
 	op, err := inner.ReadOpcode(data)
 	if err != nil {
-		slog.Error("Handling message", "err", err)
+		slog.Error(logmsg.HandlingMessage, "err", err)
 		nack()
 		return
 	}
@@ -211,7 +208,7 @@ func (s *StopwordsFilter) callback(msg middleware.Message, ack func(), nack func
 	case inner.OpAbstracts:
 		abstracts, err := inner.DecodeAbstracts(data)
 		if err != nil {
-			slog.Error("Handling message", "err", err)
+			slog.Error(logmsg.HandlingMessage, "err", err)
 			nack()
 			return
 		}
@@ -223,7 +220,7 @@ func (s *StopwordsFilter) callback(msg middleware.Message, ack func(), nack func
 		// el apply dice si el cliente cerro con este mensaje, y el opcode que hay que reenviar
 		closedClient, err := s.apply(data)
 		if err != nil {
-			slog.Error("Handling message", "err", err)
+			slog.Error(logmsg.HandlingMessage, "err", err)
 			nack()
 			return
 		}
@@ -235,7 +232,7 @@ func (s *StopwordsFilter) callback(msg middleware.Message, ack func(), nack func
 		}
 		entry = data
 	default:
-		slog.Error("Handling message", "err", inner.ErrUnexpectedOpcode)
+		slog.Error(logmsg.HandlingMessage, "err", inner.ErrUnexpectedOpcode)
 		nack()
 		return
 	}
@@ -305,7 +302,7 @@ func (s *StopwordsFilter) handleClientDisconnect(header inner.Header) bool {
 		return false // el cliente ya cerro, disconnect repetido o tardio
 	}
 	_, hadState := s.filterBarriers[header.ClientID]
-	slog.Info("Client disconnected, deleting its state", "client", header.ClientID, "had_state", hadState)
+	slog.Info(logmsg.ClientDisconnected, "client", header.ClientID, "had_state", hadState)
 	s.forget(header.ClientID)
 	return true
 }
@@ -319,7 +316,7 @@ func (s *StopwordsFilter) forget(clientID string) {
 
 func (s *StopwordsFilter) handleAbstract(header inner.Header, abstract inner.Abstract) {
 	if s.closed.Has(header.ClientID) {
-		slog.Warn("Discarded, client already closed", "client", header.ClientID, "type", "abstract", "url", abstract.URL)
+		slog.Warn(logmsg.DiscardedClientClosed, "client", header.ClientID, "type", "abstract", "url", abstract.URL)
 		return // el cliente ya cerro, abstract repetido de un filter que se cayo y volvio
 	}
 	processed := s.abstractsProcessed(header.ClientID)
@@ -337,8 +334,8 @@ func (s *StopwordsFilter) handleAbstract(header inner.Header, abstract inner.Abs
 // los articulos de 2021 en adelante van al above average filter, elegido por url;
 // los anteriores los suma el accumulator para el promedio
 func (s *StopwordsFilter) sendQ5(header inner.Header, abstract inner.Abstract, count int) {
-	modified, err := parquet_row.ParseDate(abstract.DateModified)
-	if err != nil || modified.Before(cutoff) {
+	modified, err := parquetrow.ParseDate(abstract.DateModified)
+	if err != nil || modified.Before(parquetrow.CutoffDate) {
 		return // la fecha invalida ya la avisa q1
 	}
 	key := route(abstract.URL, s.outputAboveAverageKeys)

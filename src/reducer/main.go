@@ -8,6 +8,7 @@ import (
 
 	"tp-distribuidos/common/envconfig"
 	"tp-distribuidos/common/healthcheck"
+	"tp-distribuidos/common/logmsg"
 	"tp-distribuidos/reducer/reducer"
 )
 
@@ -33,7 +34,7 @@ func run() int {
 
 	config, err := loadConfig()
 	if err != nil {
-		slog.Error("While loading config", "err", err)
+		slog.Error(logmsg.LoadingConfig, "err", err)
 		return 1
 	}
 
@@ -47,7 +48,7 @@ func run() int {
 	signal.Notify(sigterm, syscall.SIGTERM)
 	go func() {
 		<-sigterm
-		slog.Info("SIGTERM received, shutting down")
+		slog.Info(logmsg.SigtermReceived)
 		worker.Shutdown()
 	}()
 

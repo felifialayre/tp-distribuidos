@@ -5,28 +5,18 @@ import (
 	"io"
 )
 
-// Q5Article es un articulo de 2021 en adelante con su cantidad de palabras
-// stopwords -> above average filter, y above average filter -> gateway (Q5Result)
 type Q5Article struct {
 	URL   string
 	Count uint32
 }
 
-// ClientQ5Article es un Q5Article con su header, para mandar en batch articulos de varios clientes
-// stopwords -> above average filter
 type ClientQ5Article struct {
 	Header  Header
 	Article Q5Article
 }
 
-// EncodeQ5Articles arma un solo mensaje con articulos de varios clientes (todos van al mismo above average).
-// Formato:
-//
-//	uint8 opcode
-//	uint32 cantidad de articulos
-//	por articulo: ClientID, GatewayID, uint64 Seq, URL, uint32 Count
 func EncodeQ5Articles(batch []ClientQ5Article) []byte {
-	msg := append(make([]byte, 0, 5), byte(OpQ5Articles))
+	msg := append(make([]byte, 0, opcodeSize+uint32Size), byte(OpQ5Articles))
 	msg = appendUint32(msg, uint32(len(batch)))
 	for _, a := range batch {
 		msg = appendString(msg, a.Header.ClientID)
@@ -40,7 +30,7 @@ func EncodeQ5Articles(batch []ClientQ5Article) []byte {
 
 // ClientQ5ArticleSize es lo que ocupa un articulo encodeado, sirve para cortar los batches por tamano
 func ClientQ5ArticleSize(a ClientQ5Article) int {
-	return 4*4 + 8 + len(a.Header.ClientID) + len(a.Header.GatewayID) + len(a.Article.URL)
+	return itemHeaderSize(a.Header) + stringPrefixSize + len(a.Article.URL) + uint32Size
 }
 
 func DecodeQ5Articles(data []byte) ([]ClientQ5Article, error) {
@@ -57,7 +47,7 @@ func DecodeQ5Articles(data []byte) ([]ClientQ5Article, error) {
 	if err != nil {
 		return nil, err
 	}
-	if int64(n)*24 > int64(r.Len()) { // cada articulo ocupa al menos 16 bytes y el Seq
+	if int64(n)*minClientQ5ArticleSize > int64(r.Len()) {
 		return nil, io.ErrUnexpectedEOF
 	}
 	batch := make([]ClientQ5Article, 0, n)
@@ -84,7 +74,7 @@ func DecodeQ5Articles(data []byte) ([]ClientQ5Article, error) {
 }
 
 func EncodeQ5Result(h Header, articles []Q5Article, sender, chunk int) []byte {
-	msg := appendHeader(make([]byte, 0, headerSize(h)+12), OpQ5Result, h)
+	msg := appendHeader(make([]byte, 0, headerSize(h)+3*uint32Size), OpQ5Result, h)
 	msg = appendUint32(msg, uint32(sender))
 	msg = appendUint32(msg, uint32(chunk))
 	msg = appendUint32(msg, uint32(len(articles)))
@@ -95,40 +85,47 @@ func EncodeQ5Result(h Header, articles []Q5Article, sender, chunk int) []byte {
 	return msg
 }
 
-func DecodeQ5Result(data []byte) (Header, []Q5Article, int, int, error) {
+type Q5Result struct {
+	Header   Header
+	Articles []Q5Article
+	Sender   int
+	Chunk    int
+}
+
+func DecodeQ5Result(data []byte) (Q5Result, error) {
 	r := bytes.NewReader(data)
 
 	h, err := readHeader(r, OpQ5Result)
 	if err != nil {
-		return Header{}, nil, 0, 0, err
+		return Q5Result{}, err
 	}
 	sender, err := readUint32(r)
 	if err != nil {
-		return Header{}, nil, 0, 0, err
+		return Q5Result{}, err
 	}
 	chunk, err := readUint32(r)
 	if err != nil {
-		return Header{}, nil, 0, 0, err
+		return Q5Result{}, err
 	}
 	n, err := readUint32(r)
 	if err != nil {
-		return Header{}, nil, 0, 0, err
+		return Q5Result{}, err
 	}
-	if int64(n)*8 > int64(r.Len()) { // cada articulo ocupa al menos 8 bytes
-		return Header{}, nil, 0, 0, io.ErrUnexpectedEOF
+	if int64(n)*minQ5ArticleSize > int64(r.Len()) {
+		return Q5Result{}, io.ErrUnexpectedEOF
 	}
 	articles := make([]Q5Article, 0, n)
 	for range n {
 		a, err := readQ5Article(r)
 		if err != nil {
-			return Header{}, nil, 0, 0, err
+			return Q5Result{}, err
 		}
 		articles = append(articles, a)
 	}
 	if r.Len() != 0 {
-		return Header{}, nil, 0, 0, io.ErrShortBuffer
+		return Q5Result{}, io.ErrShortBuffer
 	}
-	return h, articles, int(sender), int(chunk), nil
+	return Q5Result{Header: h, Articles: articles, Sender: int(sender), Chunk: int(chunk)}, nil
 }
 
 func readQ5Article(r *bytes.Reader) (Q5Article, error) {
@@ -141,72 +138,4 @@ func readQ5Article(r *bytes.Reader) (Q5Article, error) {
 		return Q5Article{}, err
 	}
 	return Q5Article{URL: url, Count: count}, nil
-}
-
-// PartialAverage es el promedio parcial de un accumulator, guardado como suma y cantidad
-// para poder juntar los de todos: palabras y abstracts anteriores a 2021.
-// accumulator -> join average
-type PartialAverage struct {
-	Words     uint64
-	Abstracts uint64
-}
-
-func EncodePartialAverage(h Header, p PartialAverage, sender int) []byte {
-	msg := appendHeader(make([]byte, 0, headerSize(h)+20), OpPartialAverage, h)
-	msg = appendUint64(msg, p.Words)
-	msg = appendUint64(msg, p.Abstracts)
-	return appendUint32(msg, uint32(sender))
-}
-
-func DecodePartialAverage(data []byte) (Header, PartialAverage, int, error) {
-	r := bytes.NewReader(data)
-
-	h, err := readHeader(r, OpPartialAverage)
-	if err != nil {
-		return Header{}, PartialAverage{}, 0, err
-	}
-	words, err := readUint64(r)
-	if err != nil {
-		return Header{}, PartialAverage{}, 0, err
-	}
-	abstracts, err := readUint64(r)
-	if err != nil {
-		return Header{}, PartialAverage{}, 0, err
-	}
-	sender, err := readUint32(r)
-	if err != nil {
-		return Header{}, PartialAverage{}, 0, err
-	}
-	if r.Len() != 0 {
-		return Header{}, PartialAverage{}, 0, io.ErrShortBuffer
-	}
-	return h, PartialAverage{Words: words, Abstracts: abstracts}, int(sender), nil
-}
-
-// Average es el promedio de palabras de los abstracts anteriores a 2021
-// join average -> above average filter
-type Average struct {
-	Value float64
-}
-
-func EncodeAverage(h Header, avg Average) []byte {
-	msg := appendHeader(make([]byte, 0, headerSize(h)+8), OpAverage, h)
-	return appendFloat64(msg, avg.Value)
-}
-
-func DecodeAverage(data []byte) (Header, Average, error) {
-	r := bytes.NewReader(data)
-
-	h, err := readHeader(r, OpAverage)
-	if err != nil {
-		return Header{}, Average{}, err
-	}
-	value, err := readFloat64(r)
-	if err != nil {
-		return Header{}, Average{}, err
-	}
-	if r.Len() != 0 {
-		return Header{}, Average{}, io.ErrShortBuffer
-	}
-	return h, Average{Value: value}, nil
 }

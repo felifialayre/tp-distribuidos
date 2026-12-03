@@ -13,6 +13,7 @@ import (
 	"tp-distribuidos/common/bully"
 	"tp-distribuidos/common/envconfig"
 	"tp-distribuidos/common/healthcheck"
+	"tp-distribuidos/common/logmsg"
 	"tp-distribuidos/monitor/monitor"
 )
 
@@ -66,7 +67,7 @@ func loadConfig() (monitor.MonitorConfig, bully.BullyConfig, error) {
 func run() int {
 	config, bullyConfig, err := loadConfig()
 	if err != nil {
-		slog.Error("While loading config", "err", err)
+		slog.Error(logmsg.LoadingConfig, "err", err)
 		return 1
 	}
 
@@ -83,7 +84,7 @@ func run() int {
 	signal.Notify(sigterm, syscall.SIGTERM)
 	go func() {
 		<-sigterm
-		slog.Info("SIGTERM received, shutting down")
+		slog.Info(logmsg.SigtermReceived)
 		m.StopWatching()
 		election.Shutdown()
 	}()

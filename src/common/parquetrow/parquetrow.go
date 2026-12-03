@@ -1,22 +1,24 @@
-package parquet_row
+package parquetrow
 
 import (
 	"encoding/binary"
 	"errors"
 	"io"
 	"time"
+
+	"tp-distribuidos/common/units"
 )
 
 const (
 	uint32Size   = 4
 	uint64Size   = 8
-	MaxFieldSize = 64 * 1024 * 1024 // 64 MB
-	MaxRowSize   = 64 * 1024 * 1024 // 64 MB
+	MaxFieldSize = 64 * units.MiB
+	MaxRowSize   = 64 * units.MiB
 )
 
 var (
-	ErrFieldTooLarge = errors.New("parquet_row: field too large")
-	ErrRowTooLarge   = errors.New("parquet_row: row too large")
+	ErrFieldTooLarge = errors.New("parquetrow: field too large")
+	ErrRowTooLarge   = errors.New("parquetrow: row too large")
 )
 
 // DateLayout es el formato de DateCreated y DateModified. En el parquet son
@@ -26,6 +28,9 @@ const DateLayout = "2006-01-02T15:04:05"
 func ParseDate(s string) (time.Time, error) {
 	return time.Parse(DateLayout, s)
 }
+
+// CutoffDate es la fecha de corte de las consultas Q1, Q2 y Q5
+var CutoffDate = time.Date(2021, time.January, 1, 0, 0, 0, 0, time.UTC)
 
 var ParquetColumns = []string{
 	"abstract",

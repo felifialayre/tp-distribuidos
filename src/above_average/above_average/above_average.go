@@ -9,6 +9,7 @@ import (
 	"tp-distribuidos/common/closed"
 	"tp-distribuidos/common/codec"
 	"tp-distribuidos/common/dedup"
+	"tp-distribuidos/common/logmsg"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/persistence"
 	"tp-distribuidos/common/protocol/inner"
@@ -38,8 +39,8 @@ type AboveAverageConfig struct {
 }
 
 type clientState struct {
-	articles  []inner.Q5Article // por ahora en memoria
-	average   *inner.Average    // nil hasta que llega del join average
+	articles  []inner.Q5Article
+	average   *inner.Average // nil hasta que llega del join average
 	stopwords *barrier.Barrier
 	processed *dedup.Set // los articulos ya guardados.
 }
@@ -148,7 +149,7 @@ func (f *AboveAverageFilter) callback(msg middleware.Message, ack func(), nack f
 	data := []byte(msg.Body)
 	outputs, err := f.apply(data)
 	if err != nil {
-		slog.Error("Handling message", "err", err)
+		slog.Error(logmsg.HandlingMessage, "err", err)
 		nack()
 		return
 	}
@@ -176,6 +177,22 @@ func (f *AboveAverageFilter) fail(err error) {
 	_ = f.mom.StopConsuming()
 }
 
+// handleArticle guarda el articulo en el estado de su cliente, salvo que el cliente ya haya cerrado
+// o que el articulo ya se haya procesado (mismo Seq).
+func (f *AboveAverageFilter) handleArticle(a inner.ClientQ5Article) {
+	if f.closed.Has(a.Header.ClientID) {
+		slog.Warn(logmsg.DiscardedClientClosed, "client", a.Header.ClientID, "type", "q5Article", "url", a.Article.URL)
+		return
+	}
+	state := f.client(a.Header.ClientID)
+	if state.processed.Seen(a.Header.Seq) {
+		slog.Info("Duplicate article discarded", "client", a.Header.ClientID, "seq", a.Header.Seq, "url", a.Article.URL)
+		return
+	}
+	state.articles = append(state.articles, a.Article)
+	state.processed.Mark(a.Header.Seq)
+}
+
 // apply aplica el mensaje al estado en memoria y devuelve lo que hay que mandar, nunca manda: lo usa tambien el Restore
 func (f *AboveAverageFilter) apply(data []byte) ([]output, error) {
 	op, err := inner.ReadOpcode(data)
@@ -191,17 +208,7 @@ func (f *AboveAverageFilter) apply(data []byte) ([]output, error) {
 		}
 		// viene un batch de articulos, pueden ser de distintos clientes
 		for _, a := range batch {
-			if f.closed.Has(a.Header.ClientID) {
-				slog.Warn("Discarded, client already closed", "client", a.Header.ClientID, "type", "q5Article", "url", a.Article.URL)
-				continue // el cliente ya cerro, mensaje repetido/diferido
-			}
-			state := f.client(a.Header.ClientID)
-			if state.processed.Seen(a.Header.Seq) {
-				slog.Info("Duplicate article discarded", "client", a.Header.ClientID, "seq", a.Header.Seq, "url", a.Article.URL)
-				continue
-			}
-			state.articles = append(state.articles, a.Article)
-			state.processed.Mark(a.Header.Seq)
+			f.handleArticle(a)
 		}
 		return nil, nil
 	case inner.OpEndOfRecords:
@@ -275,7 +282,7 @@ func (f *AboveAverageFilter) handleClientDisconnect(header inner.Header) {
 		return // el cliente ya cerro, disconnect repetido o tardio
 	}
 	_, hadState := f.clients[header.ClientID]
-	slog.Info("Client disconnected, deleting its state", "client", header.ClientID, "had_state", hadState)
+	slog.Info(logmsg.ClientDisconnected, "client", header.ClientID, "had_state", hadState)
 	delete(f.clients, header.ClientID)
 	f.closed.Add(header.ClientID)
 }

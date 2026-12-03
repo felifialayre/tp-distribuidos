@@ -11,6 +11,8 @@ import (
 // Port es el puerto udp donde cada nodo contesta los pings del monitor
 const Port = 9000
 
+const network = "udp"
+
 const (
 	ping = "ping"
 	pong = "pong"
@@ -27,7 +29,7 @@ func Start() {
 }
 
 func serve() error {
-	conn, err := net.ListenPacket("udp", fmt.Sprintf(":%d", Port))
+	conn, err := net.ListenPacket(network, fmt.Sprintf(":%d", Port))
 	if err != nil {
 		return err
 	}
@@ -48,7 +50,7 @@ func serve() error {
 // Ping le manda un ping al nodo y espera el pong hasta timeout. Devuelve error si no contesto,
 // ej. el contenedor esta caido (ni resuelve el nombre) o el proceso murio
 func Ping(host string, timeout time.Duration) error {
-	conn, err := net.DialTimeout("udp", net.JoinHostPort(host, strconv.Itoa(Port)), timeout)
+	conn, err := net.DialTimeout(network, net.JoinHostPort(host, strconv.Itoa(Port)), timeout)
 	if err != nil {
 		return err
 	}

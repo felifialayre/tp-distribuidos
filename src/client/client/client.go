@@ -15,29 +15,35 @@ import (
 	"time"
 
 	"tp-distribuidos/client/parquetreader"
-	"tp-distribuidos/common/parquet_row"
+	"tp-distribuidos/common/parquetrow"
 	"tp-distribuidos/common/protocol/external"
 	"tp-distribuidos/common/socket"
 )
 
-// directorio del OutputDir donde se guardan las imagenes de Q2
 const q2ImagesDir = "q2_images"
+const resultFileFormat = "q%d.csv"
+const parquetExt = ".parquet"
 
 const (
-	connectionAttempts        = 10
-	connectionAttemptsDelayMs = 500
-	connectionTimeout         = 5 * time.Second
+	dirPerm  = 0o755
+	filePerm = 0o644
+)
+
+const (
+	connectionAttempts   = 10
+	connectionRetryDelay = 500 * time.Millisecond
+	connectionTimeout    = 5 * time.Second
 )
 
 type ClientConfig struct {
-	GatewayAddresses []string // host:port de cada replica del gateway, se conecta a una al azar
+	GatewayAddresses []string // host:port
 	InputDir         string
 	OutputDir        string
 	BatchSize        int
 }
 
 type Client struct {
-	proto   *external.ExternalProtocol
+	proto   *external.Protocol
 	running atomic.Bool
 	config  ClientConfig
 }
@@ -57,7 +63,7 @@ func NewClient(config ClientConfig) (*Client, error) {
 	}
 
 	client := &Client{
-		proto:  external.NewExternalProtocol(sock),
+		proto:  external.NewProtocol(sock),
 		config: config,
 	}
 	client.running.Store(true)
@@ -80,7 +86,7 @@ func connectToServer(addresses []string) (*socket.Socket, error) {
 			slog.Warn("Gateway not reachable", "address", address, "err", err)
 		}
 		slog.Warn("Retrying connection...")
-		time.Sleep(connectionAttemptsDelayMs * time.Millisecond)
+		time.Sleep(connectionRetryDelay)
 	}
 	return nil, err
 }
@@ -88,7 +94,6 @@ func connectToServer(addresses []string) (*socket.Socket, error) {
 func (client *Client) Run() error {
 	defer client.proto.Close()
 
-	// el gateway manda los resultados a medida que los recibe, mientras el cliente todavia sube
 	received := make(chan error, 1)
 	go func() { received <- client.receiveResults() }()
 
@@ -101,36 +106,55 @@ func (client *Client) Run() error {
 
 	if err := <-received; err != nil && client.running.Load() {
 		return err
-	} //espero a que el receiver
+	}
 	return nil
 }
 
-// consultas que se esperan del gateway; cada una se escribe en su propio csv
 var queries = []external.Query{external.Q1, external.Q2, external.Q3, external.Q4, external.Q5}
 
-// le llegan los results del gateway
-func (client *Client) receiveResults() error {
-	if err := os.MkdirAll(client.config.OutputDir, 0o755); err != nil {
-		return err
-	}
-	// las imagenes de Q2 van a un directorio aparte, en el csv solo queda la ruta
-	imagesDir := filepath.Join(client.config.OutputDir, q2ImagesDir)
-	if err := os.MkdirAll(imagesDir, 0o755); err != nil {
-		return err
-	}
-	outputs := make(map[external.Query]*csv.Writer, len(queries))
-	for _, query := range queries {
-		file, err := os.Create(filepath.Join(client.config.OutputDir, fmt.Sprintf("q%d.csv", query)))
-		if err != nil {
-			return err
+func (client *Client) openOutputs() (outputs map[external.Query]*csv.Writer, imagesDir string, closeFiles func(), err error) {
+	files := make([]*os.File, 0, len(queries))
+	closeFiles = func() {
+		for _, file := range files {
+			file.Close()
 		}
-		defer file.Close()
+	}
+	defer func() {
+		if err != nil {
+			closeFiles()
+		}
+	}()
+
+	if err = os.MkdirAll(client.config.OutputDir, dirPerm); err != nil {
+		return nil, "", nil, err
+	}
+
+	imagesDir = filepath.Join(client.config.OutputDir, q2ImagesDir)
+	if err = os.MkdirAll(imagesDir, dirPerm); err != nil {
+		return nil, "", nil, err
+	}
+	outputs = make(map[external.Query]*csv.Writer, len(queries))
+	for _, query := range queries {
+		file, err := os.Create(filepath.Join(client.config.OutputDir, fmt.Sprintf(resultFileFormat, query)))
+		if err != nil {
+			return nil, "", nil, err
+		}
+		files = append(files, file)
 		outputs[query] = csv.NewWriter(file)
 	}
-	// q2 lleva header porque sus columnas tienen significado y se navega a mano
-	if err := outputs[external.Q2].Write([]string{"name", "url", "path"}); err != nil {
+
+	if err = outputs[external.Q2].Write([]string{"name", "url", "path"}); err != nil {
+		return nil, "", nil, err
+	}
+	return outputs, imagesDir, closeFiles, nil
+}
+
+func (client *Client) receiveResults() error {
+	outputs, imagesDir, closeFiles, err := client.openOutputs()
+	if err != nil {
 		return err
 	}
+	defer closeFiles()
 
 	rows, batches := 0, 0
 	for len(outputs) > 0 {
@@ -174,7 +198,7 @@ func (client *Client) receiveResults() error {
 			if err := output.Error(); err != nil {
 				return err
 			}
-			delete(outputs, query) // esta query ya termino
+			delete(outputs, query)
 			slog.Info("Query finished", "query", query)
 		default:
 			return fmt.Errorf("unexpected message type %d", msgType)
@@ -185,8 +209,6 @@ func (client *Client) receiveResults() error {
 	return nil
 }
 
-// writeQ2Result guarda la imagen (si la hay) en imagesDir y escribe una fila
-// name,url,path en el csv. Si el articulo no tenia imagen, path queda vacio.
 func (client *Client) writeQ2Result(fields []string, imagesDir string, out *csv.Writer) error {
 	if len(fields) != 3 {
 		return fmt.Errorf("q2 result expects 3 fields, got %d", len(fields))
@@ -196,7 +218,7 @@ func (client *Client) writeQ2Result(fields []string, imagesDir string, out *csv.
 	path := ""
 	if len(imageBytes) > 0 {
 		fileName := fmt.Sprintf("%08x%s", crc32.ChecksumIEEE([]byte(url)), imageExtension(imageBytes))
-		if err := os.WriteFile(filepath.Join(imagesDir, fileName), imageBytes, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(imagesDir, fileName), imageBytes, filePerm); err != nil {
 			return err
 		}
 		path = filepath.Join(q2ImagesDir, fileName)
@@ -204,9 +226,6 @@ func (client *Client) writeQ2Result(fields []string, imagesDir string, out *csv.
 	return out.Write([]string{name, url, path})
 }
 
-// imageExtension adivina la extension a partir del contenido, no es necesario
-// pero usa un algoritmo q lee los primeros bytes y predice. Sirve para conservar
-// gifs por ejemplo si es q hay.
 func imageExtension(data []byte) string {
 	switch http.DetectContentType(data) {
 	case "image/jpeg":
@@ -227,7 +246,6 @@ func (client *Client) Shutdown() {
 	client.proto.Close()
 }
 
-// manda las filas de todos los parquet del directorio, en batches, y al final el EndOfRecords
 func (client *Client) sendParquet() error {
 	files, err := parquetFiles(client.config.InputDir)
 	if err != nil {
@@ -235,42 +253,18 @@ func (client *Client) sendParquet() error {
 		return err
 	}
 
-	batch := make([]*parquet_row.ParquetRow, 0, client.config.BatchSize)
+	batch := make([]*parquetrow.ParquetRow, 0, client.config.BatchSize)
 	sent := 0
 	for _, file := range files {
 		if !client.running.Load() {
 			break
 		}
-		reader, err := parquetreader.Open(file)
+		var fileSent int
+		batch, fileSent, err = client.sendFile(file, batch)
+		sent += fileSent
 		if err != nil {
-			slog.Error("Error while opening input file", "file", file, "err", err)
 			return err
 		}
-		slog.Info("Sending parquet", "file", file, "rows", reader.NumRows())
-
-		for client.running.Load() {
-			row, err := reader.Next()
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			if err != nil {
-				slog.Error("Error while reading parquet row", "err", err)
-				reader.Close()
-				return err
-			}
-
-			batch = append(batch, row)
-			if len(batch) < client.config.BatchSize {
-				continue
-			}
-			if err := client.proto.WriteBatch(batch); err != nil {
-				reader.Close()
-				return err
-			}
-			sent += len(batch)
-			batch = batch[:0]
-		}
-		reader.Close() // se cierra antes de pasar al proximo archivo
 	}
 
 	if !client.running.Load() {
@@ -292,6 +286,41 @@ func (client *Client) sendParquet() error {
 	return nil
 }
 
+// sendFile manda las filas de un parquet en batches completos. Las que no alcanzan a llenar un batch
+// se devuelven (junto con la cantidad de filas enviadas) para seguir acumulandose con el proximo archivo.
+func (client *Client) sendFile(file string, batch []*parquetrow.ParquetRow) ([]*parquetrow.ParquetRow, int, error) {
+	reader, err := parquetreader.Open(file)
+	if err != nil {
+		slog.Error("Error while opening input file", "file", file, "err", err)
+		return batch, 0, err
+	}
+	defer reader.Close()
+	slog.Info("Sending parquet", "file", file, "rows", reader.NumRows())
+
+	sent := 0
+	for client.running.Load() {
+		row, err := reader.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			slog.Error("Error while reading parquet row", "err", err)
+			return batch, sent, err
+		}
+
+		batch = append(batch, row)
+		if len(batch) < client.config.BatchSize {
+			continue
+		}
+		if err := client.proto.WriteBatch(batch); err != nil {
+			return batch, sent, err
+		}
+		sent += len(batch)
+		batch = batch[:0]
+	}
+	return batch, sent, nil
+}
+
 // parquetFiles devuelve los .parquet del directorio
 func parquetFiles(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
@@ -300,7 +329,7 @@ func parquetFiles(dir string) ([]string, error) {
 	}
 	var files []string
 	for _, entry := range entries {
-		if !entry.IsDir() && filepath.Ext(entry.Name()) == ".parquet" {
+		if !entry.IsDir() && filepath.Ext(entry.Name()) == parquetExt {
 			files = append(files, filepath.Join(dir, entry.Name()))
 		}
 	}

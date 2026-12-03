@@ -6,11 +6,41 @@ import (
 	"errors"
 	"io"
 	"math"
+
+	"tp-distribuidos/common/units"
 )
 
-// primitivas para escribir y leer los campos de todos los mensajes
+// tamaños del formato binario, en bytes
+const (
+	uint8Size   = 1
+	uint32Size  = 4
+	uint64Size  = 8
+	float64Size = 8
 
-const maxStringSize = 64 * 1024 * 1024 // 64 MB
+	opcodeSize = uint8Size
+
+	// todo string va como [uint32 largo][bytes], asi que aunque este vacio ocupa su largo
+	stringPrefixSize = uint32Size
+
+	// lo minimo que ocupa un Header sin opcode: ClientID y GatewayID vacios mas el Seq
+	itemHeaderMinSize = 2*stringPrefixSize + uint64Size
+)
+
+// Minimo que ocupa cada item de un batch con todos sus strings vacios. Los Decode lo usan para
+// rechazar una cantidad imposible de items antes de reservar memoria.
+const (
+	minClientAbstractSize  = itemHeaderMinSize + 4*stringPrefixSize
+	minLangWordGroupSize   = itemHeaderMinSize + stringPrefixSize + uint32Size
+	minClientQ1ResultSize  = itemHeaderMinSize + 2*stringPrefixSize
+	minClientQ3ResultSize  = itemHeaderMinSize + uint32Size
+	minClientQ5ArticleSize = itemHeaderMinSize + stringPrefixSize + uint32Size
+	minClientRecordSize    = itemHeaderMinSize + 7*stringPrefixSize + uint32Size
+	minWordsSize           = itemHeaderMinSize + stringPrefixSize + uint32Size
+	minQ5ArticleSize       = stringPrefixSize + uint32Size
+	minWordCountSize       = stringPrefixSize + uint32Size
+)
+
+const maxStringSize = 64 * units.MiB
 
 var ErrStringTooLarge = errors.New("inner: string too large")
 
@@ -86,7 +116,7 @@ func readStrings(r *bytes.Reader) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if int64(n)*4 > int64(r.Len()) { // cada string ocupa al menos 4 bytes
+	if int64(n)*stringPrefixSize > int64(r.Len()) {
 		return nil, io.ErrUnexpectedEOF
 	}
 	list := make([]string, 0, n)

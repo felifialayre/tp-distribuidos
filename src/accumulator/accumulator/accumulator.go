@@ -6,23 +6,20 @@ import (
 	"hash/crc32"
 	"log/slog"
 	"slices"
-	"time"
 
 	"tp-distribuidos/common/barrier"
 	"tp-distribuidos/common/closed"
 	"tp-distribuidos/common/codec"
 	"tp-distribuidos/common/dedup"
+	"tp-distribuidos/common/logmsg"
 	"tp-distribuidos/common/middleware"
-	"tp-distribuidos/common/parquet_row"
+	"tp-distribuidos/common/parquetrow"
 	"tp-distribuidos/common/persistence"
 	"tp-distribuidos/common/protocol/inner"
 )
 
 // cuantos pares palabra/cantidad van como maximo en un mensaje hacia un reducer
 const maxCountsPerMessage = 50000
-
-// Q5: el promedio se calcula con los abstracts anteriores a esta fecha
-var cutoff = time.Date(2021, time.January, 1, 0, 0, 0, 0, time.UTC)
 
 type AccumulatorConfig struct {
 	// palabras que llegan de stopwords, su key es AccumulatorPrefix + AccumulatorID
@@ -178,7 +175,7 @@ func (a *Accumulator) callback(msg middleware.Message, ack func(), nack func()) 
 	data := []byte(msg.Body)
 	outputs, err := a.apply(data)
 	if err != nil {
-		slog.Error("Handling message", "err", err)
+		slog.Error(logmsg.HandlingMessage, "err", err)
 		nack()
 		return
 	}
@@ -243,7 +240,7 @@ func (a *Accumulator) apply(data []byte) ([]output, error) {
 // las palabras de un abstract ya vienen sin repetidos, asi que cada una suma un abstract
 func (a *Accumulator) handleWords(words inner.Words) {
 	if a.closed.Has(words.Header.ClientID) {
-		slog.Warn("Discarded, client already closed", "client", words.Header.ClientID, "type", "words", "words", len(words.Words))
+		slog.Warn(logmsg.DiscardedClientClosed, "client", words.Header.ClientID, "type", "words", "words", len(words.Words))
 		return // el cliente ya cerro, palabras repetidas de un stopwords que se cayo y volvio
 	}
 	state := a.client(words.Header.ClientID)
@@ -255,8 +252,8 @@ func (a *Accumulator) handleWords(words inner.Words) {
 		state.counts[word]++
 	}
 
-	modified, err := parquet_row.ParseDate(words.DateModified)
-	if err == nil && modified.Before(cutoff) { // la fecha invalida ya la avisa q1
+	modified, err := parquetrow.ParseDate(words.DateModified)
+	if err == nil && modified.Before(parquetrow.CutoffDate) { // la fecha invalida ya la avisa q1
 		state.partialAverage.Words += uint64(len(words.Words))
 		state.partialAverage.Abstracts++
 	}
@@ -297,7 +294,7 @@ func (a *Accumulator) handleClientDisconnect(header inner.Header) []output {
 	if hadState {
 		words = len(state.counts)
 	}
-	slog.Info("Client disconnected, deleting its state", "client", header.ClientID, "had_state", hadState, "words", words)
+	slog.Info(logmsg.ClientDisconnected, "client", header.ClientID, "had_state", hadState, "words", words)
 	delete(a.clients, header.ClientID)
 	a.closed.Add(header.ClientID)
 

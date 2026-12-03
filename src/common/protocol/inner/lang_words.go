@@ -22,7 +22,7 @@ type LangWordGroup struct {
 //	uint32 cantidad de grupos
 //	por grupo: ClientID, GatewayID, uint64 Seq, Lang, uint32 cantidad + palabras
 func EncodeLangWordGroups(groups []LangWordGroup) []byte {
-	msg := append(make([]byte, 0, 5), byte(OpLangWordGroups))
+	msg := append(make([]byte, 0, opcodeSize+uint32Size), byte(OpLangWordGroups))
 	msg = appendUint32(msg, uint32(len(groups)))
 	for _, g := range groups {
 		msg = appendString(msg, g.Header.ClientID)
@@ -36,9 +36,9 @@ func EncodeLangWordGroups(groups []LangWordGroup) []byte {
 
 // LangWordGroupSize es lo que ocupa un grupo encodeado, sirve para cortar los batches por tamano
 func LangWordGroupSize(g LangWordGroup) int {
-	size := 4*4 + 8 + len(g.Header.ClientID) + len(g.Header.GatewayID) + len(g.Lang)
+	size := itemHeaderSize(g.Header) + stringPrefixSize + len(g.Lang) + uint32Size
 	for _, word := range g.Words {
-		size += 4 + len(word)
+		size += stringPrefixSize + len(word)
 	}
 	return size
 }
@@ -58,7 +58,7 @@ func DecodeLangWordGroups(data []byte) ([]LangWordGroup, error) {
 	if err != nil {
 		return nil, err
 	}
-	if int64(n)*24 > int64(r.Len()) { // cada grupo ocupa al menos 4 largos de 4 bytes y el Seq
+	if int64(n)*minLangWordGroupSize > int64(r.Len()) {
 		return nil, io.ErrUnexpectedEOF
 	}
 	groups := make([]LangWordGroup, 0, n)

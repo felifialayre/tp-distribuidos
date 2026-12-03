@@ -12,9 +12,10 @@ import (
 
 	"tp-distribuidos/client/client"
 	"tp-distribuidos/common/envconfig"
+	"tp-distribuidos/common/logmsg"
 )
 
-const _DEFAULT_BATCH_SIZE = 100
+const defaultBatchSize = 100
 
 func loadConfig() (client.ClientConfig, error) {
 	var env envconfig.Reader
@@ -22,7 +23,7 @@ func loadConfig() (client.ClientConfig, error) {
 	config := client.ClientConfig{
 		InputDir:  env.String("INPUT_DIR"),
 		OutputDir: env.String("OUTPUT_DIR"),
-		BatchSize: env.IntOr("BATCH_SIZE", _DEFAULT_BATCH_SIZE),
+		BatchSize: env.IntOr("BATCH_SIZE", defaultBatchSize),
 	}
 	if err := env.Err(); err != nil {
 		return config, err
@@ -56,7 +57,7 @@ func parseGatewayAddresses(value string) ([]string, error) {
 func run() int {
 	config, err := loadConfig()
 	if err != nil {
-		slog.Error("While loading config", "err", err)
+		slog.Error(logmsg.LoadingConfig, "err", err)
 		return 1
 	}
 
@@ -70,7 +71,7 @@ func run() int {
 	signal.Notify(sigterm, syscall.SIGTERM)
 	go func() {
 		<-sigterm
-		slog.Info("SIGTERM received, shutting down")
+		slog.Info(logmsg.SigtermReceived)
 		c.Shutdown()
 	}()
 

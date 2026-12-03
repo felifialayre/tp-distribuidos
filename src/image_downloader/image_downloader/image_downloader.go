@@ -11,6 +11,7 @@ import (
 	"tp-distribuidos/common/closed"
 	"tp-distribuidos/common/codec"
 	"tp-distribuidos/common/dedup"
+	"tp-distribuidos/common/logmsg"
 	"tp-distribuidos/common/middleware"
 	"tp-distribuidos/common/persistence"
 	"tp-distribuidos/common/protocol/inner"
@@ -250,7 +251,7 @@ func (downloader *ImageDownloader) onBiography(header inner.Header, biography in
 	downloader.mutex.Lock()
 	if downloader.closed.Has(header.ClientID) {
 		downloader.mutex.Unlock()
-		slog.Warn("Discarded, client already closed", "client", header.ClientID, "type", "biography", "seq", header.Seq, "url", biography.URL)
+		slog.Warn(logmsg.DiscardedClientClosed, "client", header.ClientID, "type", "biography", "seq", header.Seq, "url", biography.URL)
 		ack() // el cliente ya cerro, biografia repetida de un filter que se cayo y volvio
 		return
 	}
@@ -463,7 +464,7 @@ func (downloader *ImageDownloader) handleDisconnectLocked(header inner.Header) {
 	if hadState {
 		pending = len(state.pending)
 	}
-	slog.Info("Client disconnected, deleting its state", "client", header.ClientID, "had_state", hadState, "pending", pending)
+	slog.Info(logmsg.ClientDisconnected, "client", header.ClientID, "had_state", hadState, "pending", pending)
 	downloader.forgetLocked(header.ClientID)
 }
 
