@@ -28,7 +28,6 @@ services:
       JOIN_AMOUNT: "2"
       ABOVE_AVERAGE_AMOUNT: "2"
       IDOWNLOADER_AMOUNT: "1"
-      SORTER_AMOUNT: "1"
       RESULT_BATCH_SIZE: "1048576"
       RECORD_BATCH_BYTES: "262144"
       INPUT_RESULTS_EXCHANGE: results
@@ -52,7 +51,6 @@ services:
       JOIN_AMOUNT: "2"
       ABOVE_AVERAGE_AMOUNT: "2"
       IDOWNLOADER_AMOUNT: "1"
-      SORTER_AMOUNT: "1"
       RESULT_BATCH_SIZE: "1048576"
       RECORD_BATCH_BYTES: "262144"
       INPUT_RESULTS_EXCHANGE: results
@@ -439,7 +437,7 @@ services:
       ACCUMULATOR_AMOUNT: "2"
       OUTPUT_SORTER_EXCHANGE: sorter
       SORTER_PREFIX: sorter
-      SORTER_AMOUNT: "1"
+      SORTER_AMOUNT: "2"
       MOM_HOST: rabbitmq
       MOM_PORT: "5672"
       WAL_PATH: /data/wal
@@ -461,7 +459,7 @@ services:
       ACCUMULATOR_AMOUNT: "2"
       OUTPUT_SORTER_EXCHANGE: sorter
       SORTER_PREFIX: sorter
-      SORTER_AMOUNT: "1"
+      SORTER_AMOUNT: "2"
       MOM_HOST: rabbitmq
       MOM_PORT: "5672"
       WAL_PATH: /data/wal
@@ -487,6 +485,26 @@ services:
       WAL_PATH: /data/wal
     volumes:
       - sorter_0:/data
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  sorter_1:
+    container_name: sorter_1
+    build:
+      context: ./src
+      dockerfile: sorter/Dockerfile
+    environment:
+      INPUT_REDUCER_EXCHANGE: sorter
+      SORTER_PREFIX: sorter
+      SORTER_ID: "1"
+      REDUCER_AMOUNT: "2"
+      OUTPUT_GATEWAY_EXCHANGE: results
+      MOM_HOST: rabbitmq
+      MOM_PORT: "5672"
+      WAL_PATH: /data/wal
+    volumes:
+      - sorter_1:/data
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -583,7 +601,7 @@ services:
       context: ./src
       dockerfile: monitor/Dockerfile
     environment:
-      MONITORED_NODES: gateway_0,gateway_1,filter_0,filter_1,filter_2,filter_3,filter_4,filter_5,filter_6,image_downloader_0,stopwords_0,stopwords_1,stopwords_2,join_0,join_1,accumulator_0,accumulator_1,reducer_0,reducer_1,sorter_0,join_average_0,join_average_1,above_average_0,above_average_1,monitor_1,monitor_2
+      MONITORED_NODES: gateway_0,gateway_1,filter_0,filter_1,filter_2,filter_3,filter_4,filter_5,filter_6,image_downloader_0,stopwords_0,stopwords_1,stopwords_2,join_0,join_1,accumulator_0,accumulator_1,reducer_0,reducer_1,sorter_0,sorter_1,join_average_0,join_average_1,above_average_0,above_average_1,monitor_1,monitor_2
       HEALTHCHECK_INTERVAL_MS: "1000"
       HEALTHCHECK_TIMEOUT_MS: "500"
       HEALTHCHECK_MAX_MISSES: "3"
@@ -623,6 +641,7 @@ services:
       - reducer_0
       - reducer_1
       - sorter_0
+      - sorter_1
       - join_average_0
       - join_average_1
       - above_average_0
@@ -634,7 +653,7 @@ services:
       context: ./src
       dockerfile: monitor/Dockerfile
     environment:
-      MONITORED_NODES: gateway_0,gateway_1,filter_0,filter_1,filter_2,filter_3,filter_4,filter_5,filter_6,image_downloader_0,stopwords_0,stopwords_1,stopwords_2,join_0,join_1,accumulator_0,accumulator_1,reducer_0,reducer_1,sorter_0,join_average_0,join_average_1,above_average_0,above_average_1,monitor_0,monitor_2
+      MONITORED_NODES: gateway_0,gateway_1,filter_0,filter_1,filter_2,filter_3,filter_4,filter_5,filter_6,image_downloader_0,stopwords_0,stopwords_1,stopwords_2,join_0,join_1,accumulator_0,accumulator_1,reducer_0,reducer_1,sorter_0,sorter_1,join_average_0,join_average_1,above_average_0,above_average_1,monitor_0,monitor_2
       HEALTHCHECK_INTERVAL_MS: "1000"
       HEALTHCHECK_TIMEOUT_MS: "500"
       HEALTHCHECK_MAX_MISSES: "3"
@@ -674,6 +693,7 @@ services:
       - reducer_0
       - reducer_1
       - sorter_0
+      - sorter_1
       - join_average_0
       - join_average_1
       - above_average_0
@@ -685,7 +705,7 @@ services:
       context: ./src
       dockerfile: monitor/Dockerfile
     environment:
-      MONITORED_NODES: gateway_0,gateway_1,filter_0,filter_1,filter_2,filter_3,filter_4,filter_5,filter_6,image_downloader_0,stopwords_0,stopwords_1,stopwords_2,join_0,join_1,accumulator_0,accumulator_1,reducer_0,reducer_1,sorter_0,join_average_0,join_average_1,above_average_0,above_average_1,monitor_0,monitor_1
+      MONITORED_NODES: gateway_0,gateway_1,filter_0,filter_1,filter_2,filter_3,filter_4,filter_5,filter_6,image_downloader_0,stopwords_0,stopwords_1,stopwords_2,join_0,join_1,accumulator_0,accumulator_1,reducer_0,reducer_1,sorter_0,sorter_1,join_average_0,join_average_1,above_average_0,above_average_1,monitor_0,monitor_1
       HEALTHCHECK_INTERVAL_MS: "1000"
       HEALTHCHECK_TIMEOUT_MS: "500"
       HEALTHCHECK_MAX_MISSES: "3"
@@ -725,6 +745,7 @@ services:
       - reducer_0
       - reducer_1
       - sorter_0
+      - sorter_1
       - join_average_0
       - join_average_1
       - above_average_0
@@ -814,6 +835,7 @@ volumes:
   reducer_0:
   reducer_1:
   sorter_0:
+  sorter_1:
   join_average_0:
   join_average_1:
   above_average_0:

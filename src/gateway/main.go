@@ -27,7 +27,6 @@ func loadConfig() (gateway.GatewayConfig, error) {
 		JoinAmount:         env.Int("JOIN_AMOUNT"),
 		AboveAverageAmount: env.Int("ABOVE_AVERAGE_AMOUNT"),
 		IDownloaderAmount:  env.Int("IDOWNLOADER_AMOUNT"),
-		SorterAmount:       env.Int("SORTER_AMOUNT"),
 		ResultBatchSize:    env.IntOr("RESULT_BATCH_SIZE", defaultResultBatchSize),
 		RecordBatchBytes:   env.Int("RECORD_BATCH_BYTES"),
 		ResultsExchange:    env.String("INPUT_RESULTS_EXCHANGE"),

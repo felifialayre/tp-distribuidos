@@ -7,7 +7,7 @@ stopwords: 3
 join: 2
 accumulator: 2
 reducer: 2
-sorter: 1
+sorter: 2
 join_average: 2
 above_average: 2
 monitor: 3

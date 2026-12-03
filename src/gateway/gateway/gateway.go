@@ -30,7 +30,6 @@ type GatewayConfig struct {
 	JoinAmount         int
 	AboveAverageAmount int
 	IDownloaderAmount  int
-	SorterAmount       int
 	ResultBatchSize    int // bytes; tamano a partir del cual se manda un batch de resultados al cliente
 	RecordBatchBytes   int // bytes; tamano a partir del cual se manda un batch de filas a los filters
 	ResultsExchange    string
@@ -94,8 +93,8 @@ func NewGateway(config GatewayConfig) (*Gateway, error) {
 }
 
 func validateConfig(config GatewayConfig) error {
-	if config.FilterAmount < 1 || config.JoinAmount < 1 || config.AboveAverageAmount < 1 || config.IDownloaderAmount < 1 || config.SorterAmount < 1 {
-		return errors.New("FILTER_AMOUNT, JOIN_AMOUNT, ABOVE_AVERAGE_AMOUNT, IDOWNLOADER_AMOUNT and SORTER_AMOUNT must be positive numbers")
+	if config.FilterAmount < 1 || config.JoinAmount < 1 || config.AboveAverageAmount < 1 || config.IDownloaderAmount < 1 {
+		return errors.New("FILTER_AMOUNT, JOIN_AMOUNT, ABOVE_AVERAGE_AMOUNT and IDOWNLOADER_AMOUNT must be positive numbers")
 	}
 	if config.ResultBatchSize < 1 || config.ResultBatchSize > external.MaxResultBatchSize {
 		return fmt.Errorf("RESULT_BATCH_SIZE must be a number of bytes between 1 and %d", external.MaxResultBatchSize)
@@ -171,7 +170,6 @@ func (g *Gateway) addClient(conn net.Conn) (*clientHandler, bool) {
 		g.config.JoinAmount,
 		g.config.AboveAverageAmount,
 		g.config.IDownloaderAmount,
-		g.config.SorterAmount,
 		g.config.ResultBatchSize,
 		g.config.RecordBatchBytes,
 	)

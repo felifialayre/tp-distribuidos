@@ -22,6 +22,8 @@ import (
 // viene del mismo emisor (si un filter contara EOFs, su barrera seria de 1)
 const singleGateway = 0
 
+const singleSorter = 0
+const expectedEofSorter = 1
 const clientWriteTimeout = 30 * time.Second
 const clientReadTimeout = 3 * time.Minute
 
@@ -58,7 +60,7 @@ type clientHandler struct {
 	filterBatcher *batch.Batcher[string, inner.ClientRecord]
 }
 
-func newClientHandler(clientID, gatewayID string, conn net.Conn, mom middleware.MultiRabbitMiddleware, exchange string, filterKeys []string, joinAmount, aboveAverageAmount, idownloaderAmount, sorterAmount, resultBatchSize, recordBatchBytes int) *clientHandler {
+func newClientHandler(clientID, gatewayID string, conn net.Conn, mom middleware.MultiRabbitMiddleware, exchange string, filterKeys []string, joinAmount, aboveAverageAmount, idownloaderAmount, resultBatchSize, recordBatchBytes int) *clientHandler {
 	clientSocket := socket.New(conn)
 	clientSocket.WriteTimeout = clientWriteTimeout
 	clientSocket.ReadTimeout = clientReadTimeout
@@ -74,7 +76,7 @@ func newClientHandler(clientID, gatewayID string, conn net.Conn, mom middleware.
 			external.Q1: barrier.New(len(filterKeys)),
 			external.Q2: barrier.New(idownloaderAmount),
 			external.Q3: barrier.New(joinAmount),
-			external.Q4: barrier.New(sorterAmount),
+			external.Q4: barrier.New(expectedEofSorter),
 			external.Q5: barrier.New(aboveAverageAmount),
 		},
 
@@ -283,6 +285,9 @@ func (h *clientHandler) sendEndOfResults(query external.Query, sender int) error
 	}
 	if replicas.Finished() {
 		return nil // la consulta ya cerro, EndOfResults repetido o tardio
+	}
+	if query == external.Q4 {
+		sender = singleSorter
 	}
 	replicas.Add(sender)
 	if !replicas.TryFinish() {
