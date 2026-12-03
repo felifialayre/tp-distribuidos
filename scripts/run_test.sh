@@ -45,6 +45,10 @@ logs_pid=""
 
 step() { printf '\n==> %s\n' "$*"; }
 
+# espera de a 1s y no con un solo sleep largo: si se mata al subshell que lo llama, el sleep sigue
+# vivo huerfano (ej. 2hs con el TIMEOUT) y deja abierta la salida, colgando un `run_test.sh | tail`
+wait_secs() { for ((i = 0; i < $1; i++)); do sleep 1; done; }
+
 stop_chaos() {
 	if [ -n "$chaos_pid" ]; then
 		kill "$chaos_pid" 2>/dev/null
@@ -118,7 +122,7 @@ fi
 if [ -n "$KILL_CLIENT" ]; then
 	step "mato a $KILL_CLIENT en ${KILL_AFTER}s (no se compara su output)"
 	(
-		sleep "$KILL_AFTER"
+		wait_secs "$KILL_AFTER"
 		docker compose kill "$KILL_CLIENT" > /dev/null 2>&1 && echo "mate al cliente $KILL_CLIENT"
 	) &
 	killer_pid=$!
@@ -130,7 +134,7 @@ step "espero a los clientes (maximo ${TIMEOUT}s)"
 # si algo se cuelga no queda esperando para siempre: corta los clientes y sigue con los logs y el resumen
 # corre en background
 (
-	sleep "$TIMEOUT"
+	wait_secs "$TIMEOUT"
 	echo "TIMEOUT: los clientes no terminaron en ${TIMEOUT}s, los corto"
 	docker compose kill $(docker compose config --services | grep '^client_') > /dev/null 2>&1
 ) &
