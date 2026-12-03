@@ -6,7 +6,7 @@ import (
 )
 
 func EncodeQ4Result(h Header, counts []WordCount, sender int) []byte {
-	msg := appendHeader(make([]byte, 0, headerSize(h)+8), OpQ4Result, h)
+	msg := appendHeader(make([]byte, 0, headerSize(h)+2*uint32Size), OpQ4Result, h)
 	msg = appendUint32(msg, uint32(sender))
 	return appendCounts(msg, counts)
 }

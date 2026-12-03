@@ -12,7 +12,7 @@ type Q2Result struct {
 }
 
 func EncodeQ2Result(h Header, res Q2Result) []byte {
-	size := headerSize(h) + 3*4 + len(res.Name) + len(res.URL) + len(res.ImageBytes)
+	size := headerSize(h) + 3*stringPrefixSize + len(res.Name) + len(res.URL) + len(res.ImageBytes)
 	msg := appendHeader(make([]byte, 0, size), OpQ2Result, h)
 	msg = appendString(msg, res.Name)
 	msg = appendString(msg, res.URL)

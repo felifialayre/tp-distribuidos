@@ -15,7 +15,7 @@ type ClientQ3Result struct {
 }
 
 func EncodeQ3Results(batch []ClientQ3Result, sender int) []byte {
-	msg := append(make([]byte, 0, 9), byte(OpQ3Results))
+	msg := append(make([]byte, 0, opcodeSize+2*uint32Size), byte(OpQ3Results))
 	msg = appendUint32(msg, uint32(len(batch)))
 	msg = appendUint32(msg, uint32(sender))
 	for _, res := range batch {
@@ -26,9 +26,9 @@ func EncodeQ3Results(batch []ClientQ3Result, sender int) []byte {
 }
 
 func ClientQ3ResultSize(res ClientQ3Result) int {
-	size := itemHeaderSize(res.Header) + 4
+	size := itemHeaderSize(res.Header) + uint32Size
 	for _, word := range res.Result.Words {
-		size += 4 + len(word)
+		size += stringPrefixSize + len(word)
 	}
 	return size
 }
@@ -44,7 +44,7 @@ func DecodeQ3Results(data []byte) ([]ClientQ3Result, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	if int64(n)*20 > int64(r.Len()) {
+	if int64(n)*minClientQ3ResultSize > int64(r.Len()) {
 		return nil, 0, io.ErrUnexpectedEOF
 	}
 	batch := make([]ClientQ3Result, 0, n)

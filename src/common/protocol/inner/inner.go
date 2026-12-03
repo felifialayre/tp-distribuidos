@@ -54,7 +54,7 @@ func ReadOpcode(data []byte) (Opcode, error) {
 }
 
 func headerSize(h Header) int {
-	return 1 + 2*4 + len(h.ClientID) + len(h.GatewayID) + 8
+	return opcodeSize + itemHeaderSize(h)
 }
 
 func appendHeader(buf []byte, op Opcode, h Header) []byte {
@@ -92,7 +92,7 @@ func readHeader(r *bytes.Reader, expected Opcode) (Header, error) {
 // en los mensajes en batch cada item lleva su header, sin el opcode (va uno solo al principio)
 
 func itemHeaderSize(h Header) int {
-	return 2*4 + len(h.ClientID) + len(h.GatewayID) + 8
+	return 2*stringPrefixSize + len(h.ClientID) + len(h.GatewayID) + uint64Size
 }
 
 func appendItemHeader(buf []byte, h Header) []byte {

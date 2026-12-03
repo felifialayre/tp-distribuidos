@@ -16,7 +16,7 @@ const (
 )
 
 func EncodeEndOfResults(h Header, q Query, sender int) []byte {
-	msg := appendHeader(make([]byte, 0, headerSize(h)+5), OpEndOfResults, h)
+	msg := appendHeader(make([]byte, 0, headerSize(h)+uint8Size+uint32Size), OpEndOfResults, h)
 	msg = append(msg, byte(q))
 	return appendUint32(msg, uint32(sender))
 }

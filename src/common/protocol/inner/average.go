@@ -14,7 +14,7 @@ type PartialAverage struct {
 }
 
 func EncodePartialAverage(h Header, p PartialAverage, sender int) []byte {
-	msg := appendHeader(make([]byte, 0, headerSize(h)+20), OpPartialAverage, h)
+	msg := appendHeader(make([]byte, 0, headerSize(h)+2*uint64Size+uint32Size), OpPartialAverage, h)
 	msg = appendUint64(msg, p.Words)
 	msg = appendUint64(msg, p.Abstracts)
 	return appendUint32(msg, uint32(sender))
@@ -52,7 +52,7 @@ type Average struct {
 }
 
 func EncodeAverage(h Header, avg Average) []byte {
-	msg := appendHeader(make([]byte, 0, headerSize(h)+8), OpAverage, h)
+	msg := appendHeader(make([]byte, 0, headerSize(h)+float64Size), OpAverage, h)
 	return appendFloat64(msg, avg.Value)
 }
 

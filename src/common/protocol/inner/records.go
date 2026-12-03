@@ -37,7 +37,7 @@ type ClientRecord struct {
 //	por fila: ClientID, GatewayID, uint64 Seq, Name, URL, InLanguage, DateCreated, DateModified,
 //	ImageURL, Abstract, uint32 cantidad de SectionNames + cada una
 func EncodeRecords(batch []ClientRecord) []byte {
-	msg := append(make([]byte, 0, 5), byte(OpRecords))
+	msg := append(make([]byte, 0, opcodeSize+uint32Size), byte(OpRecords))
 	msg = appendUint32(msg, uint32(len(batch)))
 	for _, rec := range batch {
 		msg = appendItemHeader(msg, rec.Header)
@@ -51,12 +51,12 @@ func EncodeRecords(batch []ClientRecord) []byte {
 
 // ClientRecordSize es lo que ocupa una fila encodeada, sirve para cortar los batches por tamano
 func ClientRecordSize(rec ClientRecord) int {
-	size := itemHeaderSize(rec.Header) + 4
+	size := itemHeaderSize(rec.Header) + uint32Size
 	for _, field := range rec.Record.fields() {
-		size += 4 + len(*field)
+		size += stringPrefixSize + len(*field)
 	}
 	for _, name := range rec.Record.SectionNames {
-		size += 4 + len(name)
+		size += stringPrefixSize + len(name)
 	}
 	return size
 }
@@ -68,7 +68,7 @@ func DecodeRecords(data []byte) ([]ClientRecord, error) {
 	if err != nil {
 		return nil, err
 	}
-	if int64(n)*48 > int64(r.Len()) { // cada fila ocupa al menos 10 largos de 4 bytes y el Seq
+	if int64(n)*minClientRecordSize > int64(r.Len()) {
 		return nil, io.ErrUnexpectedEOF
 	}
 	batch := make([]ClientRecord, 0, n)

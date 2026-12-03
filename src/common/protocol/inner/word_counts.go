@@ -26,7 +26,7 @@ type Words struct {
 //	uint32 cantidad de abstracts
 //	por abstract: ClientID, GatewayID, uint64 Seq, uint32 cantidad + palabras, DateModified
 func EncodeWords(batch []Words) []byte {
-	msg := append(make([]byte, 0, 5), byte(OpWords))
+	msg := append(make([]byte, 0, opcodeSize+uint32Size), byte(OpWords))
 	msg = appendUint32(msg, uint32(len(batch)))
 	for _, w := range batch {
 		msg = appendString(msg, w.Header.ClientID)
@@ -40,9 +40,9 @@ func EncodeWords(batch []Words) []byte {
 
 // WordsSize es lo que ocupa un abstract encodeado, sirve para cortar los batches por tamano
 func WordsSize(w Words) int {
-	size := 4*4 + 8 + len(w.Header.ClientID) + len(w.Header.GatewayID) + len(w.DateModified)
+	size := itemHeaderSize(w.Header) + stringPrefixSize + len(w.DateModified) + uint32Size
 	for _, word := range w.Words {
-		size += 4 + len(word)
+		size += stringPrefixSize + len(word)
 	}
 	return size
 }
@@ -61,7 +61,7 @@ func DecodeWords(data []byte) ([]Words, error) {
 	if err != nil {
 		return nil, err
 	}
-	if int64(n)*24 > int64(r.Len()) { // cada abstract ocupa al menos 4 largos de 4 bytes y el Seq
+	if int64(n)*minWordsSize > int64(r.Len()) {
 		return nil, io.ErrUnexpectedEOF
 	}
 	batch := make([]Words, 0, n)
@@ -91,7 +91,7 @@ func DecodeWords(data []byte) ([]Words, error) {
 }
 
 func EncodeWordCounts(h Header, counts []WordCount, sender, chunk int) []byte {
-	msg := appendHeader(make([]byte, 0, headerSize(h)+12), OpWordCounts, h)
+	msg := appendHeader(make([]byte, 0, headerSize(h)+3*uint32Size), OpWordCounts, h)
 	msg = appendUint32(msg, uint32(sender))
 	msg = appendUint32(msg, uint32(chunk))
 	return appendCounts(msg, counts)
@@ -136,7 +136,7 @@ func readCounts(r *bytes.Reader) ([]WordCount, error) {
 	if err != nil {
 		return nil, err
 	}
-	if int64(n)*8 > int64(r.Len()) {
+	if int64(n)*minWordCountSize > int64(r.Len()) {
 		return nil, io.ErrUnexpectedEOF
 	}
 	counts := make([]WordCount, 0, n)

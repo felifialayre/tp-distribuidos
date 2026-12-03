@@ -16,7 +16,7 @@ type ClientQ1Result struct {
 }
 
 func EncodeQ1Results(batch []ClientQ1Result) []byte {
-	msg := append(make([]byte, 0, 5), byte(OpQ1Results))
+	msg := append(make([]byte, 0, opcodeSize+uint32Size), byte(OpQ1Results))
 	msg = appendUint32(msg, uint32(len(batch)))
 	for _, res := range batch {
 		msg = appendItemHeader(msg, res.Header)
@@ -27,7 +27,7 @@ func EncodeQ1Results(batch []ClientQ1Result) []byte {
 }
 
 func ClientQ1ResultSize(res ClientQ1Result) int {
-	return itemHeaderSize(res.Header) + 2*4 + len(res.Result.URL) + len(res.Result.DateModified)
+	return itemHeaderSize(res.Header) + 2*stringPrefixSize + len(res.Result.URL) + len(res.Result.DateModified)
 }
 
 func DecodeQ1Results(data []byte) ([]ClientQ1Result, error) {
@@ -37,7 +37,7 @@ func DecodeQ1Results(data []byte) ([]ClientQ1Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if int64(n)*24 > int64(r.Len()) {
+	if int64(n)*minClientQ1ResultSize > int64(r.Len()) {
 		return nil, io.ErrUnexpectedEOF
 	}
 	batch := make([]ClientQ1Result, 0, n)
